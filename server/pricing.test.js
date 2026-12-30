@@ -12,6 +12,20 @@ describe('normalizeLitellm', () => {
     assert.deepEqual(Object.keys(out), ['claude-opus-5']);
     assert.deepEqual(out['claude-opus-5'], { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
   });
+
+  it('keeps the rates for prompts over 100k tokens', () => {
+    const out = normalizeLitellm({
+      'claude-haiku-5-5': { litellm_provider: 'anthropic',
+        input_cost_per_token: 1e-7, output_cost_per_token: 5e-7,
+        cache_read_input_token_cost: 1e-8, cache_creation_input_token_cost: 1.25e-7,
+        input_cost_per_token_above_100k_tokens: 5e-7, output_cost_per_token_above_100k_tokens: 2.5e-6,
+        cache_read_input_token_cost_above_100k_tokens: 5e-8, cache_creation_input_token_cost_above_100k_tokens: 6.25e-7 },
+    });
+    const tier = out['claude-haiku-5-5'].above100k;
+    for (const [field, expected] of Object.entries({ input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 })) {
+      assert.ok(Math.abs(tier[field] - expected) < 1e-12, `${field}: ${tier[field]} != ${expected}`);
+    }
+  });
 });
 
 describe('appendIfChanged', () => {
@@ -49,6 +63,27 @@ describe('resolvePricing', () => {
     ] };
     assert.equal(resolvePricing(history, 'claude-fable-5-2', Date.parse('2026-08-01')).input, 8);
   });
+  describe('snapshots recorded without the over-100k tier', () => {
+    const base = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
+    const above100k = { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 };
+    const history = (laterRates) => ({ entries: [
+      { effectiveFrom: '2026-12-08', prices: { 'claude-haiku-5-5': base } },
+      { effectiveFrom: '2026-12-30', prices: { 'claude-haiku-5-5': laterRates } },
+    ] });
+    const at = Date.parse('2026-12-10');
+
+    it('take the tier from a later snapshot with the same base rates', () => {
+      const h = history({ ...base, above100k });
+      assert.deepEqual(resolvePricing(h, 'claude-haiku-5-5', at), { ...base, above100k });
+      assert.deepEqual(resolvePricing(h, 'claude-haiku-5-5-20261201', at), { ...base, above100k });
+    });
+
+    it('stay untiered when the later base rates differ', () => {
+      const h = history({ ...base, input: 0.2, above100k });
+      assert.deepEqual(resolvePricing(h, 'claude-haiku-5-5', at), base);
+    });
+  });
+
   it('unknown model returns null', () => {
     assert.equal(resolvePricing(h, 'gpt-4', Date.parse('2026-10-01')), null);
   });
