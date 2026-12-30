@@ -11,6 +11,11 @@ const planUsage = require('./plan-usage');
 
 const app = express();
 app.disable('x-powered-by');
+// A web page can rebind its own DNS name to 127.0.0.1; its requests still carry that name
+app.use((req, res, next) => {
+  if (['localhost', '127.0.0.1'].includes(req.hostname)) return next();
+  res.status(403).json({ error: 'Forbidden host' });
+});
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 

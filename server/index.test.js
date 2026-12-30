@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -26,6 +27,13 @@ function accepts(host, port) {
     socket.on('error', () => settle(false));
     socket.on('timeout', () => settle(false));
   });
+}
+
+async function statusFor(hostHeader, port, urlPath) {
+  const request = http.get({ host: '127.0.0.1', port, path: urlPath, headers: { host: hostHeader } });
+  const [response] = await once(request, 'response');
+  response.resume();
+  return response.statusCode;
 }
 
 describe('dashboard server', () => {
@@ -70,6 +78,19 @@ describe('dashboard server', () => {
     // ::1 answers only when the server is bound to the wildcard address
     for (const host of ['::1', ...external]) {
       assert.equal(await accepts(host, port), false, `accepted a connection on ${host}`);
+    }
+  });
+
+  it('serves requests addressed to localhost or 127.0.0.1', async () => {
+    for (const name of ['localhost', '127.0.0.1']) {
+      assert.equal(await statusFor(`${name}:${port}`, port, '/api/config'), 200, name);
+    }
+  });
+
+  // A rebound DNS name reaches loopback but still sends its own Host header
+  it('rejects requests addressed to any other host name', async () => {
+    for (const urlPath of ['/api/config', '/']) {
+      assert.equal(await statusFor(`rebound.example:${port}`, port, urlPath), 403, urlPath);
     }
   });
 });
