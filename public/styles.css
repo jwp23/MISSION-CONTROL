@@ -757,7 +757,7 @@ body {
 }
 
 .chart-svg {
-  flex: 1 0 96px; /* the shortest plot whose axis labels stay apart */
+  flex: 1 0 96px; /* minimum svg height, axis labels and margins included */
   width: 100%;
 }
 

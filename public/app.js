@@ -976,7 +976,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
 
 function Rollup({ aggregate, beads, machines, localSpend }) {
   const [collapsed, setCollapsed] = useStoredCollapse('rollupCollapsed',
-    () => window.matchMedia('(max-height: 820px)').matches);
+    () => window.matchMedia('(max-height: 820px), (max-width: 1100px)').matches);
 
   if (!aggregate) return null;
 
