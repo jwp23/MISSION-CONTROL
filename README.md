@@ -155,7 +155,7 @@ All discovered projects listed with session counts. Green indicators show which 
 
 ### Charts Panel (collapsible)
 - **Daily Activity** -- Token usage and cost over time (dual-axis line chart)
-- **Model Split** -- Percentage breakdown of Opus vs. Sonnet vs. Haiku usage over time
+- **Model Split** -- Percentage breakdown of token usage over time: the top six models plus Other, with a `+N` list of every model
 - **Monthly Spend** -- Bar chart of monthly costs with a $100/month reference line
 
 ### Session Table
