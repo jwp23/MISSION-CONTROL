@@ -154,11 +154,15 @@ Global stats at a glance -- project count, session count, total estimated cost, 
 All discovered projects listed with session counts. Green indicators show which projects have active Claude Code sessions running. Click a project to filter, or "All Projects" for the aggregate view.
 
 ### Charts Panel (collapsible)
-- **Daily Activity** -- Token usage and cost over time (dual-axis line chart)
-- **Model Split** -- Percentage breakdown of token usage over time: the top six models plus Other, with a `+N` list of every model
+Each chart takes a full-width row. The charts fill the free height while the session table is folded, and shrink when it is open. Drag across a chart to zoom into a period.
+
+- **Usage Over Time** -- Token usage and cost per day (dual-axis line chart)
+- **Model Split** -- Percentage breakdown of token usage per day, one band and color per model. The legend names up to six models with the highest average daily share; `+N` lists every model. Hover a day to see its models, largest first
 - **Monthly Spend** -- Bar chart of monthly costs with a $100/month reference line
 
-### Session Table
+### Session Table (collapsible)
+Folded by default; click the header above it (or press Enter on it) to open or fold it, and the choice is remembered. Searching or turning on WIP shows the table while the filter is active.
+
 - Sort by any column (date, tokens, cost, duration)
 - **Status dots** -- click to cycle through WIP / Complete / unmarked
 - **Editable summaries** -- double-click to override the auto-generated summary
