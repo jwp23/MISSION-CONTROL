@@ -1,6 +1,8 @@
 'use strict';
 // Token and cost usage over time: per day, and grouped for charts of long windows.
-// Dates are UTC days as 'YYYY-MM-DD'.
+// Dates are calendar days as 'YYYY-MM-DD' in the viewer's time zone.
+
+const { dayOf } = require('./timerange');
 
 const DAY_MS = 86_400_000;
 const MAX_DAYS_PLOTTED_DAILY = 90;
@@ -20,11 +22,11 @@ function addUsage(total, { tokens, cost, sessions, durationMs, models }) {
 const noUsage = () => ({ tokens: 0, cost: 0, sessions: 0, durationMs: 0, models: {} });
 
 /** Usage per day, oldest first, for the days on which a session started. */
-function dailyUsage(sessions) {
+function dailyUsage(sessions, timeZone = 'UTC') {
   const byDate = new Map();
   for (const { firstTimestamp, metrics } of sessions) {
     if (!firstTimestamp) continue;
-    const date = toDate(firstTimestamp);
+    const date = dayOf(firstTimestamp, timeZone);
     if (!byDate.has(date)) byDate.set(date, { date, ...noUsage() });
     addUsage(byDate.get(date), {
       tokens: metrics.totalInputTokens + metrics.totalOutputTokens +
@@ -64,20 +66,23 @@ function periodAround(date, unit) {
 /**
  * Chart points for `days` (from dailyUsage): one per day, week or month, depending on how
  * long the window is, including those without usage. The window is `range` (from
- * timerange.parseRange) up to `now`; an open start falls back to the data. A window with
+ * timerange.parseRange for `timeZone`) up to `now`; an open start falls back to the data. A window with
  * no usage at all has no points. `start` and `end` are the whole period's first and last
  * day. `partial` is false, or the first and last day covered when the period starts
  * before the range or runs past its end or `now`.
  */
-function usagePoints(days, range, now = Date.now()) {
+function usagePoints(days, range, now = Date.now(), timeZone = 'UTC') {
   if (days.length === 0 && range.from === null) return { unit: 'day', points: [] };
-  const from = range.from ?? Date.parse(days[0].date);
-  const last = Math.min(range.to ?? now, now);
+  // From here on, a time stands for a calendar day and is that day's UTC midnight
+  const calendarDay = (ms) => Date.parse(dayOf(ms, timeZone));
+  const rangeStart = range.from === null ? null : calendarDay(range.from);
+  const from = rangeStart ?? Date.parse(days[0].date);
+  const last = calendarDay(Math.min(range.to ?? now, now));
   const to = days.length ? Math.max(last, Date.parse(days.at(-1).date)) : last;
   const unit = unitFor(from, to);
   if (days.length === 0) return { unit, points: [] };
 
-  const first = range.from ?? -Infinity;
+  const first = rangeStart ?? -Infinity;
   const byStart = new Map();
   for (let date = from; date <= to;) {
     const { start, end } = periodAround(date, unit);

@@ -4,20 +4,67 @@ function toMs(ts) {
   if (typeof ts === 'string') { const n = Date.parse(ts); return Number.isFinite(n) ? n : null; }
   return null;
 }
-function parseDay(s, endOfDay) {
-  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const n = Date.parse(s + (endOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z'));
-  if (!Number.isFinite(n)) return null;
-  // Validate that components round-trip (reject day/month overflow like 02-30, 13-01)
-  const d = new Date(n);
-  const [year, month, day] = s.split('-').map(Number);
-  if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) {
-    return null;
+const DAY_MS = 86_400_000;
+const dayFormats = new Map(); // time zone -> Intl.DateTimeFormat, which is slow to build
+
+function dayFormat(timeZone) {
+  if (!dayFormats.has(timeZone)) {
+    dayFormats.set(timeZone, new Intl.DateTimeFormat('en-US',
+      { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }));
   }
-  return n;
+  return dayFormats.get(timeZone);
 }
+
+/** `tz` if it names a time zone, otherwise 'UTC'. */
+function toTimeZone(tz) {
+  if (typeof tz !== 'string') return 'UTC';
+  try {
+    dayFormat(tz);
+    return tz;
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** The calendar day, 'YYYY-MM-DD', that the instant `ts` falls on in `timeZone`. */
+function dayOf(ts, timeZone = 'UTC') {
+  const parts = Object.fromEntries(dayFormat(timeZone).formatToParts(toMs(ts)).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/**
+ * First instant of the calendar day that begins at `utcMidnight` in UTC. Searched for
+ * rather than computed from an offset, so that days whose midnight is skipped or
+ * repeated by daylight saving need no special case.
+ */
+function startOfDay(utcMidnight, timeZone) {
+  const day = dayOf(utcMidnight);
+  let before = utcMidnight - 2 * DAY_MS;
+  let onOrAfter = utcMidnight + 2 * DAY_MS;
+  while (onOrAfter - before > 1) {
+    const middle = Math.floor((before + onOrAfter) / 2);
+    if (dayOf(middle, timeZone) < day) before = middle;
+    else onOrAfter = middle;
+  }
+  return onOrAfter;
+}
+
+/** UTC midnight of the date `s`, or null when it is not a real 'YYYY-MM-DD' date. */
+function parseDay(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const n = Date.parse(s + 'T00:00:00.000Z');
+  // Day overflow such as 02-30 does not round-trip
+  return Number.isFinite(n) && dayOf(n) === s ? n : null;
+}
+/** The instants a `from`/`to` query covers, as whole days in the `tz` time zone. */
 function parseRange(query) {
-  return { from: parseDay(query.from, false), to: parseDay(query.to, true) };
+  const timeZone = toTimeZone(query.tz);
+  const from = parseDay(query.from);
+  const to = parseDay(query.to);
+  return {
+    from: from === null ? null : startOfDay(from, timeZone),
+    to: to === null ? null : startOfDay(to + DAY_MS, timeZone) - 1
+  };
 }
 function inRange(ts, range) {
   const n = toMs(ts);
@@ -38,4 +85,4 @@ function filterByMachine(sessions, machine) {
   if (!machine) return sessions;
   return sessions.filter((s) => s.machine === machine);
 }
-module.exports = { toMs, parseRange, inRange, filterSessions, filterByProject, filterByMachine };
+module.exports = { toMs, toTimeZone, dayOf, parseRange, inRange, filterSessions, filterByProject, filterByMachine };

@@ -34,12 +34,12 @@ async function getJson(port, urlPath) {
   return response.json();
 }
 
-/** One session of 10 tokens, started at noon UTC on `date`. */
-function writeSession(claudeDir, date) {
+/** One session of 10 tokens, started on `date` at `time` UTC. */
+function writeSession(claudeDir, date, time = '12:00:00') {
   const dir = path.join(claudeDir, 'projects', '-tmp-usage');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${date}.jsonl`), JSON.stringify({
-    type: 'assistant', sessionId: date, timestamp: `${date}T12:00:00Z`, requestId: `req-${date}`,
+    type: 'assistant', sessionId: date, timestamp: `${date}T${time}Z`, requestId: `req-${date}`,
     message: {
       id: `msg-${date}`, model: 'claude-opus-5', content: [{ type: 'text', text: 'done' }],
       usage: { input_tokens: 4, output_tokens: 6 }
@@ -68,6 +68,7 @@ describe('dashboard server', () => {
       JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
 
     for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
+    writeSession(path.join(root, '.claude'), '2026-08-01', '02:00:00'); // July 31 in the Americas
 
     server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
       env: { ...process.env, HOME: root },
@@ -122,12 +123,27 @@ describe('dashboard server', () => {
     assert.deepEqual(summary(await getJson(port, '/api/usage-stats')), ['week', [
       ['2026-01-05', '2026-01-11', 20, opus(20)],
       ['2026-06-29', '2026-07-05', 10, opus(10)],
+      ['2026-07-27', '2026-08-02', 10, opus(10)],
     ]]);
     assert.deepEqual(summary(await getJson(port, '/api/usage-stats?from=2026-01-05&to=2026-01-11')), ['day', [
       ['2026-01-05', '2026-01-05', 10, opus(10)],
       ['2026-01-06', '2026-01-06', 10, opus(10)],
     ]]);
     const { days } = await getJson(port, '/api/usage-stats');
-    assert.deepEqual(days.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10]]);
+    assert.deepEqual(days.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10], ['2026-08-01', 10]]);
+  });
+
+  it('dates usage, months and ranges in the time zone the browser sends', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    const tz = 'tz=America%2FLos_Angeles';
+
+    const { days } = await getJson(port, `/api/usage-stats?${tz}`);
+    assert.equal(days.at(-1).date, '2026-07-31');
+    const months = await getJson(port, `/api/monthly-stats?${tz}`);
+    assert.deepEqual(months.map((m) => [m.month, m.sessions]), [['2026-01', 2], ['2026-07', 2]]);
+    const july = `from=2026-07-31&to=2026-07-31&${tz}`;
+    assert.deepEqual((await getJson(port, `/api/sessions/all?${july}`)).map((s) => s.sessionId), ['2026-08-01']);
+    assert.equal((await getJson(port, `/api/stats?${july}`)).sessionCount, 1);
+    assert.deepEqual((await getJson(port, `/api/usage-stats?${july}`)).days.map((d) => d.date), ['2026-07-31']);
   });
 });

@@ -1128,7 +1128,7 @@ function rangeQuery(timeRange, sep) {
   const parts = [];
   if (timeRange.from) parts.push(`from=${encodeURIComponent(timeRange.from)}`);
   if (timeRange.to) parts.push(`to=${encodeURIComponent(timeRange.to)}`);
-  return parts.length ? sep + parts.join('&') : '';
+  return sep + parts.join('&');
 }
 
 function SessionsPane({ loading, sessions, tableProps }) {
@@ -1208,7 +1208,8 @@ function App() {
 
   // One query-string builder so every fetch carries the same scope
   const scopeQS = (sep, { project = true, machine = true, range = true } = {}) => {
-    const parts = [];
+    // The server draws day and month boundaries in the viewer's time zone
+    const parts = [`tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`];
     if (project && selectedProject && selectedProject !== '__all__') parts.push(`project=${encodeURIComponent(selectedProject)}`);
     if (machine && selectedMachine) parts.push(`machine=${encodeURIComponent(selectedMachine)}`);
     if (range) {
