@@ -198,7 +198,7 @@ function LineChart({ data, title, onSelectRange }) {
           </span>
         </div>
       </div>
-      <svg className="chart-svg" ref={svgRef}
+      <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines + labels */}
@@ -349,7 +349,7 @@ function ModelChart({ data, title, onSelectRange }) {
         <div className="chart-title">{title}</div>
         <ModelLegend split={split} />
       </div>
-      <svg className="chart-svg" ref={svgRef}
+      <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines */}
@@ -453,7 +453,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
           <span className="legend-item" style={{color: 'var(--green)'}}>--- $100/mo Max Plan</span>
         </div>
       </div>
-      <svg className="chart-svg" ref={svgRef}
+      <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines + labels */}
