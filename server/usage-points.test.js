@@ -28,7 +28,10 @@ function days(first, count) {
   }));
 }
 
-const unitOver = (from, to) => usagePoints([], parseRange({ from, to })).unit;
+const unitOver = (from, to) => usagePoints([], parseRange({ from, to }), Date.parse('2030-01-01')).unit;
+
+/** Points for `usage` as they would be plotted on its last day. */
+const pointsOn = (usage, range = NO_RANGE) => usagePoints(usage, range, Date.parse(usage.at(-1).date));
 
 describe('dailyUsage', () => {
   it('sums the sessions that started on each UTC day, oldest day first', () => {
@@ -71,20 +74,22 @@ describe('the time a usage point covers', () => {
   });
 
   it('follows the span of the data when no range is selected', () => {
-    assert.equal(usagePoints(days('2026-07-01', 90), NO_RANGE).unit, 'day');
-    assert.equal(usagePoints(days('2026-07-01', 91), NO_RANGE).unit, 'week');
-    assert.equal(usagePoints(days('2026-01-01', 366), NO_RANGE).unit, 'month');
+    assert.equal(pointsOn(days('2026-07-01', 90)).unit, 'day');
+    assert.equal(pointsOn(days('2026-07-01', 91)).unit, 'week');
+    assert.equal(pointsOn(days('2026-01-01', 366)).unit, 'month');
   });
 
   it('follows the selected range, however little of it has data', () => {
     const range = parseRange({ from: '2026-01-01', to: '2026-12-31' });
-    assert.equal(usagePoints(days('2026-07-01', 1), range).unit, 'week');
+    assert.equal(pointsOn(days('2026-07-01', 1), range).unit, 'week');
   });
 
-  it('takes a missing end of the range from the data', () => {
+  it('runs a window with an open end through today, and takes an open start from the data', () => {
     const usage = days('2026-07-01', 10);
-    assert.equal(usagePoints(usage, parseRange({ from: '2026-01-01' })).unit, 'week');
-    assert.equal(usagePoints(usage, parseRange({ to: '2027-12-31' })).unit, 'month');
+    const now = Date.parse('2027-08-01');
+    assert.equal(pointsOn(usage, parseRange({ from: '2026-01-01' })).unit, 'week');
+    assert.equal(usagePoints(usage, NO_RANGE, now).unit, 'month');
+    assert.equal(usagePoints(usage, parseRange({ to: '2026-07-10' }), now).unit, 'day');
   });
 });
 
@@ -95,14 +100,14 @@ describe('usagePoints', () => {
 
   it('keeps each day as it is when days are plotted', () => {
     const usage = days('2026-07-01', 3);
-    const { points } = usagePoints(usage, NO_RANGE);
+    const { points } = pointsOn(usage);
     assert.deepEqual(points, usage.map(({ date, ...totals }) => ({ start: date, end: date, partial: false, ...totals })));
   });
 
   it('starts weeks on Monday and ends them on Sunday, across month and year ends', () => {
     const usage = [...days('2026-12-27', 2), ...days('2027-01-03', 2)]; // Sun, Mon, Sun, Mon
-    const { points } = usagePoints(usage, parseRange({ from: '2026-09-07', to: '2027-02-28' }));
-    assert.deepEqual(points.map((p) => [p.start, p.end, p.tokens]), [
+    const { points } = usagePoints(usage, parseRange({ from: '2026-09-07', to: '2027-01-10' }));
+    assert.deepEqual(points.filter((p) => p.tokens > 0).map((p) => [p.start, p.end, p.tokens]), [
       ['2026-12-21', '2026-12-27', 100],
       ['2026-12-28', '2027-01-03', 201],
       ['2027-01-04', '2027-01-10', 101],
@@ -110,7 +115,7 @@ describe('usagePoints', () => {
   });
 
   it('runs months from the first to the last day', () => {
-    const { points } = usagePoints(days('2027-01-15', 400), NO_RANGE);
+    const { points } = pointsOn(days('2027-01-15', 400));
     assert.deepEqual(points.slice(0, 2).map((p) => [p.start, p.end]),
       [['2027-01-01', '2027-01-31'], ['2027-02-01', '2027-02-28']]);
     assert.deepEqual([points.at(-1).start, points.at(-1).end], ['2028-02-01', '2028-02-29']);
@@ -119,7 +124,7 @@ describe('usagePoints', () => {
   for (const [unit, count] of [['week', 200], ['month', 500]]) {
     it(`keeps the daily totals when grouping by ${unit}`, () => {
       const usage = days('2026-01-01', count);
-      const grouped = usagePoints(usage, NO_RANGE);
+      const grouped = pointsOn(usage);
       assert.equal(grouped.unit, unit);
       const total = (list, pick) => list.reduce((sum, entry) => sum + (pick(entry) ?? 0), 0);
       for (const pick of [(d) => d.tokens, (d) => d.cost, (d) => d.sessions, (d) => d.durationMs,
@@ -129,16 +134,82 @@ describe('usagePoints', () => {
     });
   }
 
-  it('marks the weeks and months that the selected range cuts short', () => {
+  const partials = (grouped) => grouped.points.filter((p) => p.partial).map((p) => [p.start, p.partial]);
+  const covers = (start, end) => ({ start, end });
+
+  it('says which days of a week the selected range leaves in', () => {
     const range = parseRange({ from: '2026-07-01', to: '2026-10-04' }); // Wed to Sun
-    const { points } = usagePoints(days('2026-07-01', 96), range);
-    assert.deepEqual(points.filter((p) => p.partial).map((p) => p.start), ['2026-06-29']);
+    const grouped = usagePoints(days('2026-07-01', 96), range, Date.parse('2027-01-01'));
+    assert.deepEqual(partials(grouped), [['2026-06-29', covers('2026-07-01', '2026-07-05')]]);
+  });
+
+  it('says which days are left in when the range starts and ends inside one week', () => {
+    const range = parseRange({ from: '2026-01-07', to: '2026-12-30' }); // Wed to Wed
+    const grouped = usagePoints(days('2026-12-28', 1), range, Date.parse('2027-06-01'));
+    assert.deepEqual(partials(grouped), [
+      ['2026-01-05', covers('2026-01-07', '2026-01-11')],
+      ['2026-12-28', covers('2026-12-28', '2026-12-30')],
+    ]);
+  });
+
+  for (const [end, to] of [['open', undefined], ['in the future', '2027-03-31']]) {
+    it(`covers the current week only through today when the end of the range is ${end}`, () => {
+      const now = Date.parse('2026-12-30T15:00:00Z'); // Wed
+      const grouped = usagePoints(days('2026-09-01', 121), parseRange({ to }), now);
+      assert.deepEqual(partials(grouped).at(-1), ['2026-12-28', covers('2026-12-28', '2026-12-30')]);
+    });
+  }
+
+  it('does not call the first period partial just because the data starts inside it', () => {
+    assert.deepEqual(partials(pointsOn(days('2026-07-01', 96))), []);
+  });
+
+  it('never calls today partial when days are plotted', () => {
+    const now = Date.parse('2026-07-03T00:00:00Z');
+    assert.deepEqual(partials(usagePoints(days('2026-07-01', 3), NO_RANGE, now)), []);
   });
 
   it('leaves the daily usage it was given unchanged', () => {
     const usage = days('2026-01-01', 200);
     const before = structuredClone(usage);
-    usagePoints(usage, NO_RANGE);
+    pointsOn(usage);
     assert.deepEqual(usage, before);
+  });
+
+  const starts = (grouped) => grouped.points.map((p) => [p.start, p.tokens]);
+  const usageOn = (date, tokens) => ({ date, tokens, cost: 1, sessions: 1, durationMs: 1, models: { opus: tokens } });
+
+  it('has a point with nothing in it for each day without usage', () => {
+    const grouped = pointsOn([usageOn('2026-07-01', 5), usageOn('2026-07-04', 7)]);
+    assert.deepEqual(starts(grouped), [['2026-07-01', 5], ['2026-07-02', 0], ['2026-07-03', 0], ['2026-07-04', 7]]);
+    assert.deepEqual(grouped.points[1], {
+      start: '2026-07-02', end: '2026-07-02', partial: false,
+      tokens: 0, cost: 0, sessions: 0, durationMs: 0, models: {},
+    });
+  });
+
+  it('runs from the selected start to the selected end, with or without usage there', () => {
+    const range = parseRange({ from: '2026-07-01', to: '2026-07-04' });
+    const grouped = usagePoints([usageOn('2026-07-02', 5)], range, Date.parse('2027-01-01'));
+    assert.deepEqual(starts(grouped), [['2026-07-01', 0], ['2026-07-02', 5], ['2026-07-03', 0], ['2026-07-04', 0]]);
+  });
+
+  it('stops at today when the range ends later', () => {
+    const range = parseRange({ to: '2026-07-31' });
+    const grouped = usagePoints([usageOn('2026-07-01', 5)], range, Date.parse('2026-07-03T09:00:00Z'));
+    assert.deepEqual(starts(grouped), [['2026-07-01', 5], ['2026-07-02', 0], ['2026-07-03', 0]]);
+  });
+
+  it('fills the weeks and months without usage', () => {
+    const weeks = usagePoints([usageOn('2026-01-05', 5)], NO_RANGE, Date.parse('2026-04-15'));
+    assert.equal(weeks.unit, 'week');
+    assert.equal(weeks.points.length, 15);
+    const months = usagePoints([usageOn('2025-01-05', 5), usageOn('2026-03-01', 7)], NO_RANGE, Date.parse('2026-03-01'));
+    assert.deepEqual([months.unit, months.points.length], ['month', 15]);
+  });
+
+  it('has no points when the selected range has no usage at all', () => {
+    const range = parseRange({ from: '2026-07-01', to: '2026-07-04' });
+    assert.deepEqual(usagePoints([], range, Date.parse('2027-01-01')).points, []);
   });
 });

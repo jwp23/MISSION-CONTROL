@@ -146,7 +146,7 @@ of that chain.
 |-------|--------|
 | `GET /api/projects` | Runs discovery, groups by `projectKey`. Returns `{ key, name, sessionCount, aggregate, localPath }`. Accepts `?machine=`. |
 | `GET /api/projects/:encodedPath/sessions` | Removed. The frontend uses `/api/sessions/all?project=`. |
-| `GET /api/sessions/all`, `/api/stats`, `/api/daily-stats`, `/api/monthly-stats`, `/api/search` | Use `scopedSessions`. Rows gain `machine`, `projectKey`; `encodedPath`, `projectPath` are dropped. `projectCount` is distinct keys in scope. |
+| `GET /api/sessions/all`, `/api/stats`, `/api/usage-stats`, `/api/monthly-stats`, `/api/search` | Use `scopedSessions`. Rows gain `machine`, `projectKey`; `encodedPath`, `projectPath` are dropped. `projectCount` is distinct keys in scope. |
 | `GET /api/machines` | New. `[{ machine, sessionCount, aggregate }]` for the current project and range. `[]` with a single unnamed source. |
 | `GET /api/beads` | Matches `?project=` via `localPath`. Response gains `machine: localMachine()`. |
 | `POST /api/restore/:id` | Returns 400 `Cowork sessions cannot be resumed from the dashboard` when the cached session's `source` is `cowork`. |

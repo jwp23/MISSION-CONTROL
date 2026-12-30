@@ -62,24 +62,31 @@ function periodAround(date, unit) {
 }
 
 /**
- * Chart points for `days` (from dailyUsage): one per day, week or month with usage,
- * depending on how long the window is. The window is `range` (from timerange.parseRange);
- * an open end falls back to the data. `start` and `end` are the whole period's first and
- * last day, and `partial` says that the range leaves out some of it.
+ * Chart points for `days` (from dailyUsage): one per day, week or month, depending on how
+ * long the window is, including those without usage. The window is `range` (from
+ * timerange.parseRange) up to `now`; an open start falls back to the data. A window with
+ * no usage at all has no points. `start` and `end` are the whole period's first and last
+ * day. `partial` is false, or the first and last day covered when the period starts
+ * before the range or runs past its end or `now`.
  */
-function usagePoints(days, range) {
-  if (days.length === 0 && (range.from === null || range.to === null)) return { unit: 'day', points: [] };
-  const unit = unitFor(range.from ?? Date.parse(days[0].date), range.to ?? Date.parse(days.at(-1).date));
+function usagePoints(days, range, now = Date.now()) {
+  if (days.length === 0 && range.from === null) return { unit: 'day', points: [] };
+  const from = range.from ?? Date.parse(days[0].date);
+  const last = Math.min(range.to ?? now, now);
+  const to = days.length ? Math.max(last, Date.parse(days.at(-1).date)) : last;
+  const unit = unitFor(from, to);
+  if (days.length === 0) return { unit, points: [] };
 
+  const first = range.from ?? -Infinity;
   const byStart = new Map();
-  for (const day of days) {
-    const { start, end } = periodAround(day.date, unit);
-    if (!byStart.has(start)) {
-      const partial = (range.from !== null && start < range.from) || (range.to !== null && end > range.to);
-      byStart.set(start, { start: toDate(start), end: toDate(end), partial, ...noUsage() });
-    }
-    addUsage(byStart.get(start), day);
+  for (let date = from; date <= to;) {
+    const { start, end } = periodAround(date, unit);
+    const partial = (start < first || end > last) &&
+      { start: toDate(Math.max(start, first)), end: toDate(Math.min(end, last)) };
+    byStart.set(start, { start: toDate(start), end: toDate(end), partial, ...noUsage() });
+    date = end + DAY_MS;
   }
+  for (const day of days) addUsage(byStart.get(periodAround(day.date, unit).start), day);
   return { unit, points: [...byStart.values()] };
 }
 

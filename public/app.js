@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { areaVertices, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
+import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
-import { MONTHS, axisLabel, tooltipLabel } from "./period-labels.mjs";
+import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
 
 // --- Utility Functions ---
 
@@ -218,7 +218,7 @@ function LineChart({ data, unit, title, onSelectRange }) {
           <circle key={d.start} cx={xAt(i)} cy={yTokens(d.tokens)} r="2.5" fill="#ff6b35"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${tooltipLabel(unit, d)}: ${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`
+              text: usageSummary(unit, d, `${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`)
             })}
           />
         ))}
@@ -229,7 +229,7 @@ function LineChart({ data, unit, title, onSelectRange }) {
           <circle key={d.start} cx={xAt(i)} cy={yCost(d.cost)} r="2" fill="#4da6ff"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${tooltipLabel(unit, d)}: ${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`
+              text: usageSummary(unit, d, `${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`)
             })}
           />
         ))}
@@ -323,22 +323,25 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].start, data[b].end));
+  const split = useMemo(() => splitModels(data.map(({ start, models }) => ({ date: start, models }))), [data]);
+  const legendModels = useMemo(() => splitModels(days).models, [days]);
 
-  if (!data || data.length === 0) return null;
-
-  const split = splitModels(data.map(({ start, models }) => ({ date: start, models })));
+  if (data.length === 0) return null;
 
   const xAt = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
 
-  // Stack one area per model, bottom to top.
-  const vertices = areaVertices(data.length, padL, plotW);
+  // Stack one area per model, bottom to top, broken where there is no usage.
+  const runs = areaRuns(split.days.map(d => d.total > 0), padL, plotW);
   const stacked = split.days.map(() => 0);
   const areas = split.order.map(name => {
-    const bottom = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
+    const bottom = [...stacked];
     split.days.forEach((d, i) => { stacked[i] += d.models.find(m => m.name === name)?.share ?? 0; });
-    const top = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
-    return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
+    const path = runs.map(run => {
+      const corners = (heights) => run.map(({ index, x }) => `${x},${yAt(heights[index])}`);
+      return `M${corners(stacked).join(' L')} L${corners(bottom).toReversed().join(' L')} Z`;
+    }).join(' ');
+    return { name, path };
   });
 
   const bands = hoverBands(data.length, padL, plotW);
@@ -348,7 +351,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
     <div className="chart-wrapper">
       <div className="chart-header">
         <div className="chart-title">{title}</div>
-        <ModelLegend models={splitModels(days).models} />
+        <ModelLegend models={legendModels} />
       </div>
       <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
@@ -370,7 +373,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
         {split.days.map((d, i) => (
           <rect key={d.date} x={bands[i].x} y={padT} width={bands[i].width} height={plotH}
             fill="transparent" cursor="pointer"
-            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, label: tooltipLabel(unit, data[i]), usage: d })}
+            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, label: usageSummary(unit, data[i], `${formatTokens(d.total)} tokens`), usage: d })}
           />
         ))}
         {/* X-axis labels */}
@@ -385,7 +388,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>
-          <div>{tooltip.label}: {formatTokens(tooltip.usage.total)} tokens</div>
+          <div>{tooltip.label}</div>
           {tooltip.usage.models.map(m => (
             <div className="tooltip-model" key={m.name}>
               <span className="legend-dot" style={{background: m.color}}></span>
@@ -515,7 +518,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
 }
 
 // `fill` stretches the charts over the free height instead of their minimum.
-function ChartsPanel({ usage, dailyStats, monthlyStats, onSelectRange, fill }) {
+function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
@@ -528,7 +531,7 @@ function ChartsPanel({ usage, dailyStats, monthlyStats, onSelectRange, fill }) {
         <div className={`charts-panel ${fill ? 'fill' : ''}`}>
           <div className="charts-container">
             <LineChart data={usage.points} unit={usage.unit} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
-            <ModelChart data={usage.points} unit={usage.unit} days={dailyStats} title="MODEL SPLIT" onSelectRange={onSelectRange} />
+            <ModelChart data={usage.points} unit={usage.unit} days={usage.days} title="MODEL SPLIT" onSelectRange={onSelectRange} />
             <MonthlySpendChart data={monthlyStats} title="MONTHLY SPEND vs MAX PLAN" onSelectRange={onSelectRange} />
           </div>
         </div>
@@ -1162,8 +1165,7 @@ function App() {
   const [selectedProject, setSelectedProject] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState({});
-  const [usage, setUsage] = useState({ unit: 'day', points: [] });
-  const [dailyStats, setDailyStats] = useState([]);
+  const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1277,7 +1279,6 @@ function App() {
         setLoadingSessions(false);
       });
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
-    load(`/api/daily-stats${scopeQS('?')}`, setDailyStats);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
     load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats(null); });
@@ -1446,7 +1447,7 @@ function App() {
           wipCounts={wipCounts}
         />
         <div className="content">
-          <ChartsPanel usage={usage} dailyStats={dailyStats} monthlyStats={monthlyStats} fill={!sessionsShown}
+          <ChartsPanel usage={usage} monthlyStats={monthlyStats} fill={!sessionsShown}
             onSelectRange={(from, to) => setTimeRange({ from, to })} />
           {content}
         </div>
