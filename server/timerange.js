@@ -7,20 +7,22 @@ function toMs(ts) {
 const DAY_MS = 86_400_000;
 const dayFormats = new Map(); // time zone -> Intl.DateTimeFormat, which is slow to build
 
+const newDayFormat = (timeZone) => new Intl.DateTimeFormat('en-US',
+  { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+
 function dayFormat(timeZone) {
-  if (!dayFormats.has(timeZone)) {
-    dayFormats.set(timeZone, new Intl.DateTimeFormat('en-US',
-      { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }));
-  }
+  if (!dayFormats.has(timeZone)) dayFormats.set(timeZone, newDayFormat(timeZone));
   return dayFormats.get(timeZone);
 }
 
-/** `tz` if it names a time zone, otherwise 'UTC'. */
+/**
+ * The canonical name of the time zone `tz`, or 'UTC' when it names none. Request input
+ * goes through here, so that the formatter cache cannot be grown by respelling a zone.
+ */
 function toTimeZone(tz) {
   if (typeof tz !== 'string') return 'UTC';
   try {
-    dayFormat(tz);
-    return tz;
+    return newDayFormat(tz).resolvedOptions().timeZone;
   } catch {
     return 'UTC';
   }
@@ -29,7 +31,7 @@ function toTimeZone(tz) {
 /** The calendar day, 'YYYY-MM-DD', that the instant `ts` falls on in `timeZone`. */
 function dayOf(ts, timeZone = 'UTC') {
   const parts = Object.fromEntries(dayFormat(timeZone).formatToParts(toMs(ts)).map((p) => [p.type, p.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}`;
 }
 
 /**
@@ -38,12 +40,14 @@ function dayOf(ts, timeZone = 'UTC') {
  * repeated by daylight saving need no special case.
  */
 function startOfDay(utcMidnight, timeZone) {
-  const day = dayOf(utcMidnight);
+  // Padded so that days compare as strings past the year 9999
+  const sortable = (day) => day.padStart(11, '0');
+  const day = sortable(dayOf(utcMidnight));
   let before = utcMidnight - 2 * DAY_MS;
   let onOrAfter = utcMidnight + 2 * DAY_MS;
   while (onOrAfter - before > 1) {
     const middle = Math.floor((before + onOrAfter) / 2);
-    if (dayOf(middle, timeZone) < day) before = middle;
+    if (sortable(dayOf(middle, timeZone)) < day) before = middle;
     else onOrAfter = middle;
   }
   return onOrAfter;

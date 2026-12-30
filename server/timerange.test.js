@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { dayOf, parseRange, inRange, filterSessions, filterByProject, filterByMachine } = require('./timerange');
+const { toTimeZone, dayOf, parseRange, inRange, filterSessions, filterByProject, filterByMachine } = require('./timerange');
 
 describe('parseRange', () => {
   it('parses from/to as UTC day bounds', () => {
@@ -41,11 +41,22 @@ describe('parseRange in the viewer time zone', () => {
     assert.deepEqual(bounds('2026-09-06', '2026-09-06', 'America/Santiago'),
       ['2026-09-06T04:00:00.000Z', '2026-09-07T02:59:59.999Z']);
   });
+  it('keeps the whole of a day at either end of the four-digit years', () => {
+    assert.deepEqual(bounds('0999-01-01', '9999-12-31', 'UTC'),
+      ['0999-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']);
+  });
   it('uses UTC days for an unknown time zone', () => {
     for (const tz of ['Mars/Olympus_Mons', '', ['Asia/Kolkata', 'UTC']]) {
       assert.deepEqual(bounds('2026-12-29', '2026-12-29', tz),
         ['2026-12-29T00:00:00.000Z', '2026-12-29T23:59:59.999Z'], String(tz));
     }
+  });
+});
+
+describe('toTimeZone', () => {
+  // One name per zone, however it is spelled, keeps the formatter cache bounded
+  it('gives every spelling of a time zone the same name', () => {
+    assert.equal(toTimeZone('amERICA/los_ANGELES'), 'America/Los_Angeles');
   });
 });
 
