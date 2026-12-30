@@ -18,7 +18,7 @@ function projectKey(cwd) {
   if (typeof cwd !== 'string') return TEMP_KEY;
   const home = HOME_RE.exec(cwd);
   if (!home) return TEMP_KEY;
-  const rel = cwd.slice(home[0].length).replace(/^\/+|\/+$/g, '').replace(WORKTREE_RE, '');
+  const rel = cwd.slice(home[0].length).replace(/^\/+|(?<!\/)\/+$/g, '').replace(WORKTREE_RE, '');
   return rel === '' ? '~' : rel;
 }
 

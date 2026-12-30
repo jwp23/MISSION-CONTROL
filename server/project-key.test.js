@@ -15,6 +15,7 @@ describe('projectKey', () => {
     ['/home/u/workspace/jwp23/throwntom/swift-lint', 'workspace/jwp23/throwntom/swift-lint'],
     ['/home/u', '~'],
     ['/home/u/', '~'],
+    ['/home/u//workspace/app///', 'workspace/app'],
     ['/home/u/.claude', '.claude'],
     ['/private/tmp/claude-501/scratch', TEMP_KEY],
     ['/tmp/x', TEMP_KEY],
