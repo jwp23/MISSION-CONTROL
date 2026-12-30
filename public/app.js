@@ -257,7 +257,7 @@ function ModelLegend({ split }) {
           <tbody>
             {split.models.map(m => (
               <tr key={m.name}>
-                <td><span className="legend-dot" style={{background: m.color}}></span> {m.name}</td>
+                <td><span className="legend-dot" style={{background: m.color}}></span>{' '}{m.name}</td>
                 <td>{m.share < 1 ? '<1' : m.share.toFixed(0)}%</td>
                 <td>{formatTokens(m.tokens)}</td>
               </tr>
