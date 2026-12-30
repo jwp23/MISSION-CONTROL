@@ -26,6 +26,14 @@ describe('normalizeLitellm', () => {
       assert.ok(Math.abs(tier[field] - expected) < 1e-12, `${field}: ${tier[field]} != ${expected}`);
     }
   });
+
+  it('ignores a tier that lacks an output rate', () => {
+    const out = normalizeLitellm({
+      'claude-haiku-5-5': { litellm_provider: 'anthropic', input_cost_per_token: 1e-7, output_cost_per_token: 5e-7,
+        input_cost_per_token_above_100k_tokens: 5e-7 },
+    });
+    assert.equal(out['claude-haiku-5-5'].above100k, undefined);
+  });
 });
 
 describe('appendIfChanged', () => {

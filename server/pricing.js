@@ -24,7 +24,8 @@ function normalizeLitellm(json) {
     if (v?.litellm_provider !== 'anthropic' || !key.startsWith('claude')) continue;
     if (typeof v.input_cost_per_token !== 'number' || typeof v.output_cost_per_token !== 'number') continue;
     out[key] = ratesFrom(v, '');
-    if (typeof v.input_cost_per_token_above_100k_tokens === 'number') {
+    if (typeof v.input_cost_per_token_above_100k_tokens === 'number'
+      && typeof v.output_cost_per_token_above_100k_tokens === 'number') {
       out[key].above100k = ratesFrom(v, '_above_100k_tokens');
     }
   }
