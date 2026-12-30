@@ -179,7 +179,11 @@ body {
   flex-shrink: 0;
 }
 
-.mirror-warning-body > div + div {
+.mirror-warning-line {
+  display: block;
+}
+
+.mirror-warning-line + .mirror-warning-line {
   margin-top: 4px;
 }
 

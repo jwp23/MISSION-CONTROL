@@ -548,6 +548,12 @@ function beadCost({ beads, spend, localSpend, machines }) {
 }
 function beadLabel(beads) { return beads?.machine ? '$/Bead (this machine)' : '$/Bead'; }
 
+// Both read the server's session cache, so call only after projects have loaded.
+function loadSessionHealth(setWipSessions, setDuplicates) {
+  fetch('/api/wip').then(r => r.json()).then(setWipSessions).catch(console.error);
+  fetch('/api/duplicates').then(r => r.json()).then(setDuplicates).catch(() => setDuplicates([]));
+}
+
 // --- Components ---
 
 // Session ids are UUIDs, so one shared across machines is never coincidence: a
@@ -556,18 +562,18 @@ function beadLabel(beads) { return beads?.machine ? '$/Bead (this machine)' : '$
 function MirrorWarning({ duplicates }) {
   if (!duplicates || duplicates.length === 0) return null;
   return (
-    <div className="mirror-warning" role="status">
+    <output className="mirror-warning">
       <span className="mirror-warning-tag">MIRROR</span>
-      <div className="mirror-warning-body">
+      <span className="mirror-warning-body">
         {duplicates.map(d => (
-          <div key={`${d.machine}/${d.shadowedBy}`}>
+          <span className="mirror-warning-line" key={`${d.machine}/${d.shadowedBy}`}>
             <strong>{d.machine}</strong> holds a copy of {d.sessionCount.toLocaleString()}{' '}
             {d.sessionCount === 1 ? 'session' : 'sessions'} belonging to <strong>{d.shadowedBy}</strong>,
             so its totals are not its own. Remove {d.machine} from your agent-downlink mirror.
-          </div>
+          </span>
         ))}
-      </div>
-    </div>
+      </span>
+    </output>
   );
 }
 
@@ -1218,9 +1224,7 @@ function App() {
         setProjects(data);
         setLoading(false);
         setSelectedProject(prev => prev && data.some(p => p.key === prev) ? prev : '__all__');
-        // Now that projects are loaded (cache populated), fetch wip and mirror health
-        fetch('/api/wip').then(r => r.json()).then(setWipSessions).catch(console.error);
-        fetch('/api/duplicates').then(r => r.json()).then(setDuplicates).catch(() => setDuplicates([]));
+        loadSessionHealth(setWipSessions, setDuplicates);
       })
       .catch(err => { console.error('Failed to load projects:', err); setLoading(false); });
   }, [selectedMachine]);
@@ -1267,7 +1271,11 @@ function App() {
     setProjectStats(null);
     if (selectedProject !== '__all__') load(`/api/stats${scopeQS('?')}`, setProjectStats);
     load(`/api/sessions/all${scopeQS('?')}`, data => { setSessions(data); setLoadingSessions(false); },
-      err => { if (cancelled) return; console.error('Failed to load sessions:', err); setLoadingSessions(false); });
+      err => {
+        if (cancelled) return;
+        console.error('Failed to load sessions:', err);
+        setLoadingSessions(false);
+      });
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
     load(`/api/daily-stats${scopeQS('?')}`, setDailyStats);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);

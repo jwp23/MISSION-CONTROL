@@ -22,7 +22,7 @@ function readDownlinkConfig(configPath, homeDir) {
   if (!fs.existsSync(configPath)) return null;
   const parsed = parse(fs.readFileSync(configPath, 'utf8'));
   if (typeof parsed.mirror !== 'string' || typeof parsed.machine !== 'string') {
-    throw new Error('mirror and machine must be strings');
+    throw new TypeError('mirror and machine must be strings');
   }
   // The mirror path is read from another tool's config; keep it inside home
   const mirror = resolveWithin(homeDir, parsed.mirror);
