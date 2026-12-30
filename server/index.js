@@ -27,7 +27,7 @@ sessionState.load();
 // Initialize pricing with history persistence
 const pricing = require('./pricing');
 pricing.init({});
-pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); });
+pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); }).catch(console.error);
 pricing.startAutoRefresh();
 
 const sources = require('./sources');

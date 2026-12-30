@@ -718,6 +718,12 @@ function StatusDot({ sessionId, status, onChange }) {
 function EditableSummary({ sessionId, sessionName, summary, source, onSave }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(summary || '');
+  const inputRef = useRef(null);
+
+  // Double-clicking to edit should leave the cursor in the field
+  useLayoutEffect(() => {
+    if (editing) inputRef.current.focus();
+  }, [editing]);
 
   const handleSave = () => {
     setEditing(false);
@@ -729,6 +735,7 @@ function EditableSummary({ sessionId, sessionName, summary, source, onSave }) {
   if (editing) {
     return (
       <input
+        ref={inputRef}
         className="summary-edit-input"
         type="text"
         value={value}
@@ -741,7 +748,6 @@ function EditableSummary({ sessionId, sessionName, summary, source, onSave }) {
             setEditing(false);
           }
         }}
-        autoFocus
       />
     );
   }
@@ -814,7 +820,7 @@ const COLUMNS = [
               navigator.clipboard.writeText(msg.text).then(() => {
                 ctx.setRestoreMsg({ ...msg, copied: true });
                 setTimeout(() => ctx.setRestoreMsg(null), 2000);
-              });
+              }).catch(console.error);
             }}
           >{msg.copied ? 'Copied!' : 'Copy Cmd'}</button>;
         }
@@ -926,7 +932,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
     navigator.clipboard.writeText(sessionId).then(() => {
       setCopied(sessionId);
       setTimeout(() => setCopied(null), 1500);
-    });
+    }).catch(console.error);
   };
 
   const arrow = (field) => {
@@ -1278,8 +1284,9 @@ function App() {
   // fetches above on every mount.
   useEffect(() => {
     let cancelled = false;
-    const load = (url, setter) =>
+    const load = (url, setter) => {
       fetch(url).then(r => r.json()).then(data => { if (!cancelled) setter(data); }).catch(console.error);
+    };
 
     if (localMachine) {
       load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalStats);
