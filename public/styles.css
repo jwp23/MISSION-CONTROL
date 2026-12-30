@@ -267,17 +267,11 @@ body {
   background: var(--bg-tertiary);
 }
 
-/* Project column in session table */
+/* Project column in session table; names have no length limit, so the cell truncates them */
 .session-table .col-project,
 .session-table th.col-project {
   width: 130px;
   font-size: 12px;
-}
-
-.session-table td.col-project {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: nowrap;
 }
 
 .project-link {

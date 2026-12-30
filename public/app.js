@@ -839,7 +839,8 @@ const COLUMNS = [
       <span className="project-link" {...clickableProps((e) => { e.stopPropagation(); ctx.onSelectProject?.(s.projectKey); })}>
         {s.projectName || '-'}
       </span>
-    )
+    ),
+    title: (s) => s.projectName
   },
   {
     key: 'machine', label: 'Machine', className: 'col-machine', prio: 3, sortField: 'machine',
