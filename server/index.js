@@ -376,7 +376,8 @@ app.get('/api/beads', async (req, res) => {
 // Start server
 const cfg = config.get();
 const port = cfg.port || 9000;
-app.listen(port, () => {
+// Loopback only: the API has no authentication
+app.listen(port, '127.0.0.1', () => {
   console.log(`CC-Mission-Control running at http://localhost:${port}`);
   const { sources: list, localMachine: machine } = sources.resolveSources();
   localMachine = machine;
