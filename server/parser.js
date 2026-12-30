@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const readline = require('node:readline');
 const cost = require('./cost');
+const { tallyMessage } = require('./message-tally');
 
 /**
  * Pick the model with the highest total token usage.
@@ -88,38 +89,24 @@ function collectUserMessage(entry, userMessages) {
 }
 
 /**
- * Accumulate token usage and cost into totals and per-model breakdown
+ * Token counts and cost of one message's usage object
  */
-function accumulateUsage(u, model, timestamp, metrics) {
-  const inputTk = u.input_tokens || 0;
-  const outputTk = u.output_tokens || 0;
-  const cacheRead = u.cache_read_input_tokens || 0;
-  const cacheWrite = u.cache_creation_input_tokens || 0;
-
-  metrics.totalInputTokens += inputTk;
-  metrics.totalOutputTokens += outputTk;
-  metrics.totalCacheReadTokens += cacheRead;
-  metrics.totalCacheWriteTokens += cacheWrite;
-
-  if (!metrics.tokensByModel[model]) {
-    metrics.tokensByModel[model] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  }
-  const byModel = metrics.tokensByModel[model];
-  byModel.input += inputTk;
-  byModel.output += outputTk;
-  byModel.cacheRead += cacheRead;
-  byModel.cacheWrite += cacheWrite;
-
-  const msgCost = cost.calculateMessageCost(u, model, timestamp ? Date.parse(timestamp) : null);
-  metrics.totalCost += msgCost;
-  byModel.cost += msgCost;
+function priceUsage(u, model, timestamp) {
+  return {
+    input: u.input_tokens || 0,
+    output: u.output_tokens || 0,
+    cacheRead: u.cache_read_input_tokens || 0,
+    cacheWrite: u.cache_creation_input_tokens || 0,
+    cost: cost.calculateMessageCost(u, model, timestamp ? Date.parse(timestamp) : null)
+  };
 }
 
 /**
  * Track one tool_use block — name, modified files, bash commands
  */
-function trackToolCall(block, metrics, session) {
-  metrics.toolCallCount++;
+function trackToolCall(block, message, session) {
+  // A block without an id cannot repeat another, so it gets a key of its own
+  message.toolCalls.add(block.id ?? Symbol(block.name));
   session.toolsUsed.add(block.name);
   // Track files modified
   if ((block.name === 'Edit' || block.name === 'Write' || block.name === 'MultiEdit') && block.input) {
@@ -134,23 +121,29 @@ function trackToolCall(block, metrics, session) {
 }
 
 /**
- * Process an assistant entry: turn count, model, usage, tool calls
+ * Process one line of an assistant message. Claude Code writes a line per
+ * content block, each repeating the message's usage, and only the last line
+ * carries the final output count — so usage is replaced, never added.
  */
-function processAssistantEntry(entry, metrics, session) {
-  metrics.messageCount++;
+function processAssistantEntry(entry, session) {
   const msg = entry.message;
   const model = msg.model || 'unknown';
-  if (model === '<synthetic>') return;
-  metrics.turnCount++;
+  const key = msg.id ? `${msg.id}:${entry.requestId}` : Symbol('message');
+  let message = session.messages.get(key);
+  if (!message) {
+    message = { model, synthetic: model === '<synthetic>', usage: null, toolCalls: new Set() };
+    session.messages.set(key, message);
+  }
+  if (message.synthetic) return;
   session.models.add(model);
 
   if (msg.usage) {
-    accumulateUsage(msg.usage, model, entry.timestamp, metrics);
+    message.usage = priceUsage(msg.usage, model, entry.timestamp);
   }
 
   if (Array.isArray(msg.content)) {
     for (const block of msg.content) {
-      if (block.type === 'tool_use') trackToolCall(block, metrics, session);
+      if (block.type === 'tool_use') trackToolCall(block, message, session);
     }
   }
 }
@@ -176,7 +169,7 @@ function processEntry(entry, metrics, session) {
   }
 
   if (entry.type === 'assistant' && entry.message) {
-    processAssistantEntry(entry, metrics, session);
+    processAssistantEntry(entry, session);
   }
 
   // Track turn durations from system messages
@@ -187,7 +180,7 @@ function processEntry(entry, metrics, session) {
 
 /**
  * Parse a session JSONL file and extract metrics
- * Returns: { sessionId, metrics, summary, timestamps, models }
+ * Returns: { sessionId, metrics, summary, timestamps, models, messages }
  */
 async function parseSessionFile(filePath) {
   const metrics = {
@@ -213,7 +206,8 @@ async function parseSessionFile(filePath) {
     toolsUsed: new Set(),       // Track tool names
     filesModified: new Set(),   // Track files edited/written
     commandsRun: [],            // Track bash commands
-    models: new Set()
+    models: new Set(),
+    messages: new Map()         // Assistant messages by API message id
   };
 
   const fileStream = fs.createReadStream(filePath);
@@ -229,6 +223,8 @@ async function parseSessionFile(filePath) {
     }
     processEntry(entry, metrics, session);
   }
+
+  for (const message of session.messages.values()) tallyMessage(metrics, message);
 
   // If no turn_duration events, estimate from timestamps
   if (metrics.totalDurationMs === 0 && session.firstTimestamp && session.lastTimestamp) {
@@ -249,6 +245,7 @@ async function parseSessionFile(filePath) {
     models: Array.from(session.models),
     primaryModel: pickPrimaryModel(metrics.tokensByModel, session.models),
     metrics,
+    messages: session.messages,
     timeSaved: cost.calculateTimeSaved(metrics.totalDurationMs)
   };
 }
