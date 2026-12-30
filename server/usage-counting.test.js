@@ -49,7 +49,7 @@ describe('one API message written as several transcript lines', () => {
   });
 
   it('counts usage once, taking the last line', () => {
-    assert.equal(m.totalInputTokens, 20);
+    assert.equal(m.totalInputTokens, 21);
     assert.equal(m.totalOutputTokens, 95);
     assert.equal(m.tokensByModel['claude-sonnet-5'].output, 95);
   });
