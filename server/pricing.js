@@ -67,6 +67,9 @@ function resolvePricing(history, model, timestampMs) {
   if (!entries.length) return null;
   const entry = entryEffectiveAt(entries, timestampMs);
   if (entry.prices[model]) return entry.prices[model];
+  // A model can be in use before the price source lists it.
+  const firstListed = entries.slice(entries.indexOf(entry) + 1).find((e) => e.prices[model]);
+  if (firstListed) return firstListed.prices[model];
   return longestPrefixPricing(entry.prices, model);
 }
 

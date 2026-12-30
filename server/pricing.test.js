@@ -40,6 +40,15 @@ describe('resolvePricing', () => {
   it('prefix-matches dated model ids', () => {
     assert.equal(resolvePricing(h, 'claude-sonnet-5-20260601', Date.parse('2026-10-01')).input, 3);
   });
+  it('prices a model used before its first snapshot at its earliest later rate, not a prefix', () => {
+    const rate = (input) => ({ input, output: input, cacheRead: input, cacheWrite: input });
+    const history = { entries: [
+      { effectiveFrom: '2025-01-01', prices: { 'claude-fable-5': rate(10) } },
+      { effectiveFrom: '2026-09-01', prices: { 'claude-fable-5': rate(10), 'claude-fable-5-2': rate(8) } },
+      { effectiveFrom: '2026-10-01', prices: { 'claude-fable-5': rate(10), 'claude-fable-5-2': rate(7) } },
+    ] };
+    assert.equal(resolvePricing(history, 'claude-fable-5-2', Date.parse('2026-08-01')).input, 8);
+  });
   it('unknown model returns null', () => {
     assert.equal(resolvePricing(h, 'gpt-4', Date.parse('2026-10-01')), null);
   });
