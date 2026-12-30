@@ -129,10 +129,37 @@ describe('usagePoints', () => {
     });
   }
 
-  it('marks the weeks and months that the selected range cuts short', () => {
+  const partials = (grouped) => grouped.points.filter((p) => p.partial).map((p) => [p.start, p.partial]);
+  const covers = (start, end) => ({ start, end });
+
+  it('says which days of a week the selected range leaves in', () => {
     const range = parseRange({ from: '2026-07-01', to: '2026-10-04' }); // Wed to Sun
-    const { points } = usagePoints(days('2026-07-01', 96), range);
-    assert.deepEqual(points.filter((p) => p.partial).map((p) => p.start), ['2026-06-29']);
+    const grouped = usagePoints(days('2026-07-01', 96), range, Date.parse('2027-01-01'));
+    assert.deepEqual(partials(grouped), [['2026-06-29', covers('2026-07-01', '2026-07-05')]]);
+  });
+
+  it('says which days are left in when the range starts and ends inside one week', () => {
+    const range = parseRange({ from: '2026-01-07', to: '2026-12-30' }); // Wed to Wed
+    const grouped = usagePoints(days('2026-12-28', 1), range, Date.parse('2027-06-01'));
+    assert.deepEqual(partials(grouped), [['2026-12-28', covers('2026-12-28', '2026-12-30')]]);
+  });
+
+  for (const [end, to] of [['open', undefined], ['in the future', '2027-03-31']]) {
+    it(`covers the current week only through today when the end of the range is ${end}`, () => {
+      const now = Date.parse('2026-12-30T15:00:00Z'); // Wed
+      const grouped = usagePoints(days('2026-09-01', 121), parseRange({ to }), now);
+      assert.deepEqual(partials(grouped).at(-1), ['2026-12-28', covers('2026-12-28', '2026-12-30')]);
+    });
+  }
+
+  it('does not call the first period partial just because the data starts inside it', () => {
+    const grouped = usagePoints(days('2026-07-01', 96), NO_RANGE, Date.parse('2027-01-01'));
+    assert.deepEqual(partials(grouped), []);
+  });
+
+  it('never calls today partial when days are plotted', () => {
+    const now = Date.parse('2026-07-03T00:00:00Z');
+    assert.deepEqual(partials(usagePoints(days('2026-07-01', 3), NO_RANGE, now)), []);
   });
 
   it('leaves the daily usage it was given unchanged', () => {

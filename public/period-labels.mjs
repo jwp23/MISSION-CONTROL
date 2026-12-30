@@ -10,6 +10,12 @@ export function axisLabel(unit, { start }) {
   return unit === 'week' ? `Week of ${day}` : day;
 }
 
+// `partial` is false, or the `start` and `end` of the days a cut-short point covers.
 export function tooltipLabel(unit, point) {
-  return axisLabel(unit, point) + (point.partial ? ' (partial)' : '');
+  const label = axisLabel(unit, point);
+  if (!point.partial) return label;
+  const { start, end } = point.partial;
+  const day = (date) => axisLabel('day', { start: date });
+  const covered = start === end ? day(start) : `${day(start)}–${day(end)}`;
+  return `${label} (partial: ${covered})`;
 }

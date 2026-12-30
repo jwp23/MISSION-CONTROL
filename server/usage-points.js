@@ -65,17 +65,21 @@ function periodAround(date, unit) {
  * Chart points for `days` (from dailyUsage): one per day, week or month with usage,
  * depending on how long the window is. The window is `range` (from timerange.parseRange);
  * an open end falls back to the data. `start` and `end` are the whole period's first and
- * last day, and `partial` says that the range leaves out some of it.
+ * last day. `partial` is false, or the first and last day covered when the period starts
+ * before the range or runs past its end or `now`.
  */
-function usagePoints(days, range) {
+function usagePoints(days, range, now = Date.now()) {
   if (days.length === 0 && (range.from === null || range.to === null)) return { unit: 'day', points: [] };
   const unit = unitFor(range.from ?? Date.parse(days[0].date), range.to ?? Date.parse(days.at(-1).date));
 
+  const first = range.from ?? -Infinity;
+  const last = Math.min(range.to ?? now, now);
   const byStart = new Map();
   for (const day of days) {
     const { start, end } = periodAround(day.date, unit);
     if (!byStart.has(start)) {
-      const partial = (range.from !== null && start < range.from) || (range.to !== null && end > range.to);
+      const partial = (start < first || end > last) &&
+        { start: toDate(Math.max(start, first)), end: toDate(Math.min(end, last)) };
       byStart.set(start, { start: toDate(start), end: toDate(end), partial, ...noUsage() });
     }
     addUsage(byStart.get(start), day);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { areaVertices, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
@@ -323,10 +323,10 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].start, data[b].end));
+  const split = useMemo(() => splitModels(data.map(({ start, models }) => ({ date: start, models }))), [data]);
+  const legendModels = useMemo(() => splitModels(days).models, [days]);
 
-  if (!data || data.length === 0) return null;
-
-  const split = splitModels(data.map(({ start, models }) => ({ date: start, models })));
+  if (data.length === 0) return null;
 
   const xAt = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
@@ -348,7 +348,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
     <div className="chart-wrapper">
       <div className="chart-header">
         <div className="chart-title">{title}</div>
-        <ModelLegend models={splitModels(days).models} />
+        <ModelLegend models={legendModels} />
       </div>
       <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
@@ -515,7 +515,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
 }
 
 // `fill` stretches the charts over the free height instead of their minimum.
-function ChartsPanel({ usage, dailyStats, monthlyStats, onSelectRange, fill }) {
+function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
@@ -528,7 +528,7 @@ function ChartsPanel({ usage, dailyStats, monthlyStats, onSelectRange, fill }) {
         <div className={`charts-panel ${fill ? 'fill' : ''}`}>
           <div className="charts-container">
             <LineChart data={usage.points} unit={usage.unit} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
-            <ModelChart data={usage.points} unit={usage.unit} days={dailyStats} title="MODEL SPLIT" onSelectRange={onSelectRange} />
+            <ModelChart data={usage.points} unit={usage.unit} days={usage.days} title="MODEL SPLIT" onSelectRange={onSelectRange} />
             <MonthlySpendChart data={monthlyStats} title="MONTHLY SPEND vs MAX PLAN" onSelectRange={onSelectRange} />
           </div>
         </div>
@@ -1162,8 +1162,7 @@ function App() {
   const [selectedProject, setSelectedProject] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState({});
-  const [usage, setUsage] = useState({ unit: 'day', points: [] });
-  const [dailyStats, setDailyStats] = useState([]);
+  const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1277,7 +1276,6 @@ function App() {
         setLoadingSessions(false);
       });
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
-    load(`/api/daily-stats${scopeQS('?')}`, setDailyStats);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
     load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats(null); });
@@ -1446,7 +1444,7 @@ function App() {
           wipCounts={wipCounts}
         />
         <div className="content">
-          <ChartsPanel usage={usage} dailyStats={dailyStats} monthlyStats={monthlyStats} fill={!sessionsShown}
+          <ChartsPanel usage={usage} monthlyStats={monthlyStats} fill={!sessionsShown}
             onSelectRange={(from, to) => setTimeRange({ from, to })} />
           {content}
         </div>

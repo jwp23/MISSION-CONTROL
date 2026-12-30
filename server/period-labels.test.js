@@ -12,8 +12,10 @@ test('axis labels name the day, the week or the month', () => {
   assert.equal(labels.axisLabel('month', point('2026-07-01')), "Jul '26");
 });
 
-test('tooltips say when a point covers only part of its week or month', () => {
+test('tooltips say which days a partial week or month covers', () => {
   assert.equal(labels.tooltipLabel('week', point('2026-06-29')), 'Week of 6/29');
-  assert.equal(labels.tooltipLabel('week', point('2026-06-29', true)), 'Week of 6/29 (partial)');
-  assert.equal(labels.tooltipLabel('month', point('2026-07-01', true)), "Jul '26 (partial)");
+  assert.equal(labels.tooltipLabel('week', point('2026-06-29', { start: '2026-07-01', end: '2026-07-05' })),
+    'Week of 6/29 (partial: 7/1–7/5)');
+  assert.equal(labels.tooltipLabel('month', point('2026-07-01', { start: '2026-07-01', end: '2026-07-01' })),
+    "Jul '26 (partial: 7/1)");
 });

@@ -191,8 +191,7 @@ All endpoints return JSON.
 | `GET` | `/api/sessions/:id` | Detailed session metrics |
 | `GET` | `/api/search?q=query` | Search sessions by summary or ID |
 | `GET` | `/api/stats` | Global aggregate statistics |
-| `GET` | `/api/daily-stats` | Daily token/cost breakdown (filterable by project) |
-| `GET` | `/api/usage-stats` | Token/cost breakdown per day, week or month, depending on the length of the window (filterable by project) |
+| `GET` | `/api/usage-stats` | Token/cost breakdown per day, week or month, depending on the length of the window, plus the daily breakdown (filterable by project) |
 | `GET` | `/api/monthly-stats` | Monthly token/cost breakdown (filterable by project) |
 | `GET` | `/api/machines` | Per-machine totals; `[]` when there is a single source |
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |

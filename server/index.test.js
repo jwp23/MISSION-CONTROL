@@ -114,7 +114,7 @@ describe('dashboard server', () => {
     }
   });
 
-  it('groups usage by the length of the window and leaves the daily stats daily', async () => {
+  it('groups usage by the length of the window and sends the daily usage with it', async () => {
     await getJson(port, '/api/projects'); // reads the sessions
     const summary = ({ unit, points }) => [unit, points.map((p) => [p.start, p.end, p.tokens, p.models])];
     const opus = (n) => ({ 'claude-opus-5': n });
@@ -127,7 +127,7 @@ describe('dashboard server', () => {
       ['2026-01-05', '2026-01-05', 10, opus(10)],
       ['2026-01-06', '2026-01-06', 10, opus(10)],
     ]]);
-    const daily = await getJson(port, '/api/daily-stats');
-    assert.deepEqual(daily.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10]]);
+    const { days } = await getJson(port, '/api/usage-stats');
+    assert.deepEqual(days.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10]]);
   });
 });

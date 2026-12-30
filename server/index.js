@@ -216,20 +216,12 @@ app.get('/api/stats', async (req, res) => {
   }
 });
 
-// Daily stats — aggregate tokens and cost per day
-app.get('/api/daily-stats', async (req, res) => {
-  try {
-    res.json(dailyUsage(scoped(cachedSessions(), req.query)));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Usage for the charts — per day, week or month depending on the length of the window
+// Usage for the charts — `points` per day, week or month depending on the length of the
+// window, and the same usage per day as `days`
 app.get('/api/usage-stats', async (req, res) => {
   try {
     const daily = dailyUsage(scoped(cachedSessions(), req.query));
-    res.json(usagePoints(daily, timerange.parseRange(req.query)));
+    res.json({ ...usagePoints(daily, timerange.parseRange(req.query)), days: daily });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
