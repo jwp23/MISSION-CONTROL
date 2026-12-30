@@ -87,3 +87,9 @@ test('there is no Other band when six or fewer models used tokens', () => {
   assert.equal(split.otherCount, 0);
   assert.equal(split.models.length, 1);
 });
+
+test('an id that names a built-in object property is counted like any other', () => {
+  const split = series.splitModels([{ date: '2026-12-01', models: { constructor: 3, toString: 4 } }]);
+  assert.deepEqual(split.models.map(m => m.tokens), [4, 3]);
+  assert.equal(split.days[0].tokens.Other, 7);
+});

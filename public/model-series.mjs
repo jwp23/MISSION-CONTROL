@@ -77,7 +77,7 @@ export function buildModelColors(names) {
 // models. The `limit` models with the most tokens get their own band; everything
 // else, including unclassified ids, shares "Other" but is still listed.
 export function splitModels(days, limit = 6) {
-  const totals = {};
+  const totals = Object.create(null); // ids come from logs: no inherited keys
   for (const d of days) {
     for (const [id, tokens] of Object.entries(d.models || {})) {
       const name = shortModel(id);
