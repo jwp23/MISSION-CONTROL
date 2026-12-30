@@ -11,13 +11,6 @@ export function shortModel(model) {
   return nums.length ? `${name} ${nums.join('.')}` : name;
 }
 
-// Display name for a raw model id; anything shortModel can't classify
-// (returns the raw id unchanged) is grouped into "Other" instead of dropped.
-export const displayModel = (m) => {
-  const name = shortModel(m);
-  return name === m ? 'Other' : name;
-};
-
 // Stack order of the known families; anything else is the "Other" series.
 const MODEL_FAMILY_ORDER = new Set(['fable', 'mythos', 'opus', 'sonnet', 'haiku']);
 
@@ -78,4 +71,51 @@ export function buildModelColors(names) {
     list.forEach((n, i) => { colors[n] = familyShade(MODEL_FAMILY_HUES[fam], i, list.length); });
   }
   return colors;
+}
+
+// Splits a window of daily usage into the bands to draw and the full list of
+// models. The `limit` models with the most tokens get their own band; everything
+// else, including unclassified ids, shares "Other" but is still listed.
+export function splitModels(days, limit = 6) {
+  const totals = {};
+  for (const d of days) {
+    for (const [id, tokens] of Object.entries(d.models || {})) {
+      const name = shortModel(id);
+      totals[name] = (totals[name] || 0) + tokens;
+    }
+  }
+  const ranked = Object.entries(totals)
+    .filter(([, tokens]) => tokens > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  const grandTotal = ranked.reduce((sum, [, tokens]) => sum + tokens, 0);
+
+  const drawn = new Set(ranked.map(([name]) => name)
+    .filter(name => modelFamily(name))
+    .slice(0, limit));
+  const otherCount = ranked.length - drawn.size;
+  const order = buildModelOrder(otherCount ? [...drawn, 'Other'] : [...drawn]);
+  const colors = buildModelColors(order);
+
+  return {
+    order,
+    colors,
+    otherCount,
+    models: ranked.map(([name, tokens]) => ({
+      name,
+      tokens,
+      share: tokens / grandTotal * 100,
+      color: drawn.has(name) ? colors[name] : MODEL_OTHER_COLOR,
+    })),
+    days: days.map(d => {
+      const bands = {};
+      let total = 0;
+      for (const [id, tokens] of Object.entries(d.models || {})) {
+        const name = shortModel(id);
+        const band = drawn.has(name) ? name : 'Other';
+        bands[band] = (bands[band] || 0) + tokens;
+        total += tokens;
+      }
+      return { date: d.date, tokens: bands, total };
+    }),
+  };
 }

@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { shortModel, displayModel, buildModelOrder, buildModelColors } from "./model-series.mjs";
+import { shortModel, splitModels } from "./model-series.mjs";
 
 // --- Utility Functions ---
 
@@ -205,6 +205,70 @@ function LineChart({ data, title, onSelectRange }) {
   );
 }
 
+// One-line legend: the biggest drawn models that fit, then "+N" for every model
+// not named on the line, which opens a floating list of all of them.
+function ModelLegend({ split }) {
+  const lineRef = useRef(null);
+  const [named, setNamed] = useState(0);
+  const [listAt, setListAt] = useState(null);
+  const drawn = split.models.filter(m => split.order.includes(m.name));
+
+  // Items that don't fit wrap onto rows the line clips away.
+  const countNamed = useCallback(() => {
+    const items = [...lineRef.current.querySelectorAll('[data-model]')];
+    setNamed(items.filter(el => el.offsetTop === lineRef.current.firstElementChild.offsetTop).length);
+  }, []);
+  useLayoutEffect(countNamed);
+  useEffect(() => {
+    const observer = new ResizeObserver(countNamed);
+    observer.observe(lineRef.current);
+    return () => observer.disconnect();
+  }, [countNamed]);
+
+  const unnamed = split.models.length - named;
+  const openBelow = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setListAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right });
+  };
+
+  return (
+    <div className="chart-legend model-legend">
+      <div className="legend-line" ref={lineRef}>
+        {drawn.map(m => (
+          <span className="legend-item" data-model key={m.name}>
+            <span className="legend-dot" style={{background: m.color}}></span>
+            {m.name}
+          </span>
+        ))}
+        {split.otherCount > 0 && (
+          <span className="legend-item">
+            <span className="legend-dot" style={{background: split.colors.Other}}></span>
+            Other
+          </span>
+        )}
+      </div>
+      <button type="button" className="legend-more" popoverTarget="model-list" onClick={openBelow}
+        aria-label={`Show all ${split.models.length} models`}
+        style={{ visibility: unnamed > 0 ? 'visible' : 'hidden' }}>
+        +{unnamed}
+      </button>
+      <div id="model-list" popover="auto" className="model-list" style={listAt}>
+        <table>
+          <tbody>
+            {split.models.map(m => (
+              <tr key={m.name}>
+                <td><span className="legend-dot" style={{background: m.color}}></span> {m.name}</td>
+                <td>{m.share < 1 ? '<1' : m.share.toFixed(0)}%</td>
+                <td>{formatTokens(m.tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function ModelChart({ data, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
@@ -215,26 +279,16 @@ function ModelChart({ data, title, onSelectRange }) {
 
   if (!data || data.length === 0) return null;
 
-  const allNames = new Set();
-  for (const d of data) {
-    for (const model of Object.keys(d.models || {})) allNames.add(displayModel(model));
-  }
-  const modelOrder = buildModelOrder([...allNames]); // bottom to top for stacking
-  const modelColors = buildModelColors(modelOrder);
+  const split = splitModels(data);
+  const modelOrder = split.order; // bottom to top for stacking
+  const modelColors = split.colors;
 
-  const processed = data.map(d => {
-    const byModel = {};
-    let total = 0;
-    for (const [model, tokens] of Object.entries(d.models || {})) {
-      const name = displayModel(model);
-      byModel[name] = (byModel[name] || 0) + tokens;
-      total += tokens;
-    }
+  const processed = split.days.map(d => {
     const pcts = {};
     for (const m of modelOrder) {
-      pcts[m] = total > 0 ? (byModel[m] || 0) / total * 100 : 0;
+      pcts[m] = d.total > 0 ? (d.tokens[m] || 0) / d.total * 100 : 0;
     }
-    return { ...d, pcts, total };
+    return { ...d, pcts };
   });
 
   const xAt = (i) => padL + (processed.length === 1 ? plotW / 2 : (i / (processed.length - 1)) * plotW);
@@ -267,14 +321,7 @@ function ModelChart({ data, title, onSelectRange }) {
     <div className="chart-wrapper">
       <div className="chart-header">
         <div className="chart-title">{title}</div>
-        <div className="chart-legend">
-          {modelOrder.map(m => (
-            <span className="legend-item" key={m}>
-              <span className="legend-dot" style={{background: modelColors[m]}}></span>
-              {m}
-            </span>
-          ))}
-        </div>
+        <ModelLegend split={split} />
       </div>
       <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
