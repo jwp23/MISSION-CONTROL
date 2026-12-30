@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 
 // --- Utility Functions ---
@@ -59,13 +60,61 @@ function clickableProps(onActivate) {
   };
 }
 
+// Collapsed state of a panel, remembered across reloads under `key`.
+// `defaultCollapsed` is called when nothing is stored yet.
+function useStoredCollapse(key, defaultCollapsed) {
+  const [collapsed, setCollapsed] = useState(() => {
+    const stored = localStorage.getItem(key);
+    return stored === null ? defaultCollapsed() : stored === 'true';
+  });
+  const store = (next) => {
+    localStorage.setItem(key, String(next));
+    setCollapsed(next);
+  };
+  return [collapsed, store];
+}
+
 // --- Chart Components ---
 
-// Show every label for short ranges, thin them out as the range grows.
-function labelIntervalFor(count) {
-  if (count > 30) return 7;
-  if (count > 15) return 3;
-  return 1;
+// The charts share their side margins so that days line up from chart to chart.
+const PLOT_LEFT = 56, PLOT_RIGHT = 40;
+
+// Widest x-axis labels in px, with a gap: "12/30" and "Dec '26".
+const DAY_LABEL_WIDTH = 46, MONTH_LABEL_WIDTH = 54;
+
+// Rendered size of an element, for drawing a chart 1:1 in px: text keeps its size
+// and nothing is stretched, whatever shape the panel has.
+function useElementSize() {
+  const [size, setSize] = useState({ width: 600, height: 120 }); // until measured
+  const ref = useCallback((el) => {
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect();
+      setSize({ width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+// Floats beside the pointer, kept inside the window. `at` is {x, y} in client px.
+function ChartTooltip({ at, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const { width, height } = el.getBoundingClientRect();
+    const right = at.x + 10;
+    const left = right + width > window.innerWidth ? at.x - 10 - width : right;
+    el.style.left = `${Math.max(0, left)}px`;
+    el.style.top = `${Math.max(0, Math.min(at.y - 30, window.innerHeight - height))}px`;
+  });
+  return <div className="chart-tooltip" ref={ref}>{children}</div>;
+}
+
+function formatShare(share) {
+  return share < 1 ? '<1%' : `${share.toFixed(0)}%`;
 }
 
 // mode 'point' maps x to the nearest of `count` evenly-spaced points (plotW / (count-1)
@@ -76,11 +125,11 @@ function labelIntervalFor(count) {
 // since bar centers (plotW/count spacing) don't line up with point positions
 // (plotW/(count-1) spacing).
 function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
-  const [drag, setDrag] = useState(null); // {x0, x1} in viewBox units
+  const [drag, setDrag] = useState(null); // {x0, x1} in svg units
   const toIdx = (x) => mode === 'band'
     ? Math.max(0, Math.min(count - 1, Math.floor((x - padL) / (plotW / count))))
     : Math.max(0, Math.min(count - 1, Math.round(((x - padL) / plotW) * (count - 1))));
-  const vbX = (e) => {
+  const svgX = (e) => {
     const svg = e.currentTarget.ownerSVGElement || e.currentTarget;
     const ctm = svg.getScreenCTM();
     if (!ctm) return 0;
@@ -88,8 +137,8 @@ function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
   };
   return {
     drag,
-    onMouseDown: (e) => setDrag({ x0: vbX(e), x1: vbX(e) }),
-    onMouseMove: (e) => drag && setDrag({ ...drag, x1: vbX(e) }),
+    onMouseDown: (e) => setDrag({ x0: svgX(e), x1: svgX(e) }),
+    onMouseMove: (e) => drag && setDrag({ ...drag, x1: svgX(e) }),
     onMouseUp: () => {
       if (drag && Math.abs(drag.x1 - drag.x0) > 4 && count > 1) {
         const [a, b] = [toIdx(Math.min(drag.x0, drag.x1)), toIdx(Math.max(drag.x0, drag.x1))];
@@ -104,7 +153,8 @@ function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
 function LineChart({ data, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
-  const W = 500, H = 100, padL = 56, padR = 10, padT = 5, padB = 20;
+  const [svgRef, { width: W, height: H }] = useElementSize();
+  const padL = PLOT_LEFT, padR = PLOT_RIGHT, padT = 8, padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].date, data[b].date));
@@ -133,7 +183,7 @@ function LineChart({ data, title, onSelectRange }) {
   const yTicks = 3;
   const tokenStep = maxTokens / yTicks;
 
-  const labelInterval = labelIntervalFor(data.length);
+  const labelInterval = labelIntervalFor(data.length, plotW, DAY_LABEL_WIDTH);
 
   return (
     <div className="chart-wrapper">
@@ -148,7 +198,7 @@ function LineChart({ data, title, onSelectRange }) {
           </span>
         </div>
       </div>
-      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
+      <svg className="chart-svg" ref={svgRef}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines + labels */}
@@ -158,7 +208,7 @@ function LineChart({ data, title, onSelectRange }) {
           return (
             <g key={i}>
               <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border)" strokeWidth="0.5" />
-              <text x={padL - 4} y={y + 3} textAnchor="end" className="chart-axis-label">
+              <text x={padL - 4} y={y + 4} textAnchor="end" className="chart-axis-label">
                 {formatTokens(val)}
               </text>
             </g>
@@ -189,7 +239,7 @@ function LineChart({ data, title, onSelectRange }) {
         {/* X-axis labels */}
         {data.map((d, i) => (
           i % labelInterval === 0 ? (
-            <text key={d.date} x={xAt(i)} y={H - 2} textAnchor="middle" className="chart-label">
+            <text key={d.date} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
               {shortDate(d.date)}
             </text>
           ) : null
@@ -197,21 +247,21 @@ function LineChart({ data, title, onSelectRange }) {
         {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
       </svg>
       {tooltip && (
-        <div className="chart-tooltip" style={{ left: tooltip.x + 10, top: tooltip.y - 30 }}>
-          {tooltip.text}
-        </div>
+        <ChartTooltip at={tooltip}>{tooltip.text}</ChartTooltip>
       )}
     </div>
   );
 }
 
-// One-line legend: the biggest drawn models that fit, then "+N" for every model
-// not named on the line, which opens a floating list of all of them.
+// How many models the legend may name; one line keeps the height for the plot.
+const LEGEND_LIMIT = 6;
+
+// One-line legend: the top models by average daily share that fit, then "+N" for
+// every model not named on the line, which opens a floating list of all of them.
 function ModelLegend({ split }) {
   const lineRef = useRef(null);
   const [named, setNamed] = useState(0);
   const [listAt, setListAt] = useState(null);
-  const drawn = split.models.filter(m => split.order.includes(m.name));
 
   // Items that don't fit wrap onto rows the line clips away.
   const countNamed = useCallback(() => {
@@ -234,18 +284,12 @@ function ModelLegend({ split }) {
   return (
     <div className="chart-legend model-legend">
       <div className="legend-line" ref={lineRef}>
-        {drawn.map(m => (
+        {split.models.slice(0, LEGEND_LIMIT).map(m => (
           <span className="legend-item" data-model key={m.name}>
             <span className="legend-dot" style={{background: m.color}}></span>
             {m.name}
           </span>
         ))}
-        {split.otherCount > 0 && (
-          <span className="legend-item">
-            <span className="legend-dot" style={{background: split.colors.Other}}></span>
-            {'Other'}
-          </span>
-        )}
       </div>
       <button type="button" className="legend-more" popoverTarget="model-list" onClick={openBelow}
         aria-label={`Show all ${split.models.length} models`}
@@ -254,11 +298,14 @@ function ModelLegend({ split }) {
       </button>
       <div id="model-list" popover="auto" className="model-list" style={listAt}>
         <table>
+          <thead>
+            <tr><th>Model</th><th>Avg daily share</th><th>Tokens</th></tr>
+          </thead>
           <tbody>
             {split.models.map(m => (
               <tr key={m.name}>
                 <td><span className="legend-dot" style={{background: m.color}}></span>{' '}{m.name}</td>
-                <td>{m.share < 1 ? '<1' : m.share.toFixed(0)}%</td>
+                <td>{formatShare(m.share)}</td>
                 <td>{formatTokens(m.tokens)}</td>
               </tr>
             ))}
@@ -272,7 +319,8 @@ function ModelLegend({ split }) {
 function ModelChart({ data, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
-  const W = 500, H = 100, padL = 36, padR = 10, padT = 5, padB = 20;
+  const [svgRef, { width: W, height: H }] = useElementSize();
+  const padL = PLOT_LEFT, padR = PLOT_RIGHT, padT = 8, padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].date, data[b].date));
@@ -280,42 +328,20 @@ function ModelChart({ data, title, onSelectRange }) {
   if (!data || data.length === 0) return null;
 
   const split = splitModels(data);
-  const modelOrder = split.order; // bottom to top for stacking
-  const modelColors = split.colors;
 
-  const processed = split.days.map(d => {
-    const pcts = {};
-    for (const m of modelOrder) {
-      pcts[m] = d.total > 0 ? (d.tokens[m] || 0) / d.total * 100 : 0;
-    }
-    return { ...d, pcts };
-  });
-
-  const xAt = (i) => padL + (processed.length === 1 ? plotW / 2 : (i / (processed.length - 1)) * plotW);
+  const xAt = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
 
-  // Build stacked area paths
-  const areas = {};
-  const lines = {};
-  for (const model of modelOrder) {
-    const points = processed.map((d, i) => {
-      // Cumulative percentage up to and including this model
-      let cumBelow = 0;
-      for (const m of modelOrder) {
-        if (m === model) break;
-        cumBelow += d.pcts[m];
-      }
-      const cumTop = cumBelow + d.pcts[model];
-      return { x: xAt(i), yTop: yAt(cumTop), yBot: yAt(cumBelow) };
-    });
+  // Stack one area per model, bottom to top.
+  const stacked = split.days.map(() => 0);
+  const areas = split.order.map(name => {
+    const bottom = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    split.days.forEach((d, i) => { stacked[i] += d.models.find(m => m.name === name)?.share ?? 0; });
+    const top = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
+  });
 
-    const topLine = points.map(p => `${p.x},${p.yTop}`).join(' L');
-    const botLine = points.slice().reverse().map(p => `${p.x},${p.yBot}`).join(' L');
-    areas[model] = `M${topLine} L${botLine} Z`;
-    lines[model] = points.map(p => `${p.x},${p.yTop}`).join(' ');
-  }
-
-  const labelInterval = labelIntervalFor(data.length);
+  const labelInterval = labelIntervalFor(data.length, plotW, DAY_LABEL_WIDTH);
 
   return (
     <div className="chart-wrapper">
@@ -323,45 +349,33 @@ function ModelChart({ data, title, onSelectRange }) {
         <div className="chart-title">{title}</div>
         <ModelLegend split={split} />
       </div>
-      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
+      <svg className="chart-svg" ref={svgRef}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines */}
         {[0, 50, 100].map(pct => (
           <g key={pct}>
             <line x1={padL} y1={yAt(pct)} x2={W - padR} y2={yAt(pct)} stroke="var(--border)" strokeWidth="0.5" />
-            <text x={padL - 4} y={yAt(pct) + 3} textAnchor="end" className="chart-axis-label">
+            <text x={padL - 4} y={yAt(pct) + 4} textAnchor="end" className="chart-axis-label">
               {pct}%
             </text>
           </g>
         ))}
         {/* Stacked areas */}
-        {modelOrder.map(model => (
-          <path key={model} d={areas[model]} fill={modelColors[model]} opacity="0.25" />
-        ))}
-        {/* Lines on top */}
-        {modelOrder.map(model => (
-          <polyline key={`l-${model}`} points={lines[model]} fill="none" stroke={modelColors[model]} strokeWidth="1" />
+        {areas.map(({ name, path }) => (
+          <path key={name} d={path} fill={split.colors[name]} opacity="0.75" />
         ))}
         {/* Hover targets */}
-        {processed.map((d, i) => (
-          <rect key={d.date} x={xAt(i) - (plotW / processed.length / 2)} y={padT} width={plotW / processed.length} height={plotH}
+        {split.days.map((d, i) => (
+          <rect key={d.date} x={xAt(i) - (plotW / data.length / 2)} y={padT} width={plotW / data.length} height={plotH}
             fill="transparent" cursor="pointer"
-            onMouseEnter={(e) => {
-              const parts = modelOrder
-                .filter(m => d.pcts[m] > 0)
-                .map(m => `${m}: ${d.pcts[m].toFixed(0)}%`);
-              setTooltip({
-                x: e.clientX, y: e.clientY,
-                text: `${shortDate(d.date)}: ${parts.join(', ')} (${formatTokens(d.total)} tokens)`
-              });
-            }}
+            onMouseEnter={(e) => setTooltip({ x: e.clientX, y: e.clientY, day: d })}
           />
         ))}
         {/* X-axis labels */}
         {data.map((d, i) => (
           i % labelInterval === 0 ? (
-            <text key={d.date} x={xAt(i)} y={H - 2} textAnchor="middle" className="chart-label">
+            <text key={d.date} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
               {shortDate(d.date)}
             </text>
           ) : null
@@ -369,9 +383,16 @@ function ModelChart({ data, title, onSelectRange }) {
         {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
       </svg>
       {tooltip && (
-        <div className="chart-tooltip" style={{ left: tooltip.x + 10, top: tooltip.y - 30 }}>
-          {tooltip.text}
-        </div>
+        <ChartTooltip at={tooltip}>
+          <div>{shortDate(tooltip.day.date)}: {formatTokens(tooltip.day.total)} tokens</div>
+          {tooltip.day.models.map(m => (
+            <div className="tooltip-model" key={m.name}>
+              <span className="legend-dot" style={{background: m.color}}></span>
+              <span>{m.name}</span>
+              <span className="tooltip-share">{formatShare(m.share)}</span>
+            </div>
+          ))}
+        </ChartTooltip>
       )}
     </div>
   );
@@ -380,7 +401,8 @@ function ModelChart({ data, title, onSelectRange }) {
 function MonthlySpendChart({ data, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
-  const W = 500, H = 100, padL = 46, padR = 10, padT = 10, padB = 20;
+  const [svgRef, { width: W, height: H }] = useElementSize();
+  const padL = PLOT_LEFT, padR = PLOT_RIGHT, padT = 18, padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -391,13 +413,14 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
   const maxCost = Math.max(...data.map(d => d.cost), 150); // At least 150 so $100 line is visible
   const yScale = (v) => padT + plotH - (v / maxCost) * plotH;
 
-  const barWidth = Math.min(plotW / data.length * 0.6, 40);
+  const barWidth = Math.min(plotW / data.length * 0.6, 80);
   const barGap = plotW / data.length;
+  const labelInterval = labelIntervalFor(data.length, plotW, MONTH_LABEL_WIDTH);
 
   const xAt = (i) => padL + barGap * i + barGap / 2;
 
-  // Y-axis ticks — target ~4 gridlines regardless of scale so the larger label
-  // font (needed to hit the 11px effective floor) doesn't crowd the axis.
+  // Y-axis ticks — target ~4 gridlines regardless of scale so the labels
+  // don't crowd the axis.
   const niceStep = (raw) => {
     const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
     const norm = raw / magnitude;
@@ -430,14 +453,14 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
           <span className="legend-item" style={{color: 'var(--green)'}}>--- $100/mo Max Plan</span>
         </div>
       </div>
-      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
+      <svg className="chart-svg" ref={svgRef}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
         onMouseLeave={() => { setTooltip(null); ds.onCancel(); }}>
         {/* Y-axis gridlines + labels */}
         {yTicks.map(v => (
           <g key={v}>
             <line x1={padL} y1={yScale(v)} x2={W - padR} y2={yScale(v)} stroke="var(--border)" strokeWidth="0.5" />
-            <text x={padL - 4} y={yScale(v) + 3} textAnchor="end" className="chart-axis-label">
+            <text x={padL - 4} y={yScale(v) + 4} textAnchor="end" className="chart-axis-label">
               ${v}
             </text>
           </g>
@@ -445,7 +468,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
         {/* $100 reference line */}
         <line x1={padL} y1={yScale(100)} x2={W - padR} y2={yScale(100)}
           stroke="var(--green)" strokeWidth="1" strokeDasharray="4,3" />
-        <text x={W - padR + 2} y={yScale(100) + 3} className="chart-axis-label" fill="var(--green)" textAnchor="start" style={{fontSize: '7px'}}>
+        <text x={W - padR + 4} y={yScale(100) + 4} className="chart-axis-label" textAnchor="start" style={{fill: 'var(--green)'}}>
           $100
         </text>
         {/* Bars */}
@@ -467,31 +490,32 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
                 })}
               />
               {/* Value label above bar */}
-              <text x={xAt(i)} y={yScale(d.cost) - 2} textAnchor="middle"
-                className="chart-axis-label" fill="var(--amber)" style={{fontSize: '7.5px', fontWeight: 600}}>
+              {i % labelInterval === 0 && <text x={xAt(i)} y={yScale(d.cost) - 4} textAnchor="middle"
+                className="chart-axis-label" style={{fill: 'var(--amber)', fontWeight: 600}}>
                 {formatCost(d.cost)}
-              </text>
+              </text>}
             </g>
           );
         })}
         {/* X-axis labels */}
         {data.map((d, i) => (
-          <text key={d.month} x={xAt(i)} y={H - 2} textAnchor="middle" className="chart-label">
-            {monthLabel(d.month)}
-          </text>
+          i % labelInterval === 0 ? (
+            <text key={d.month} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
+              {monthLabel(d.month)}
+            </text>
+          ) : null
         ))}
         {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
       </svg>
       {tooltip && (
-        <div className="chart-tooltip" style={{ left: tooltip.x + 10, top: tooltip.y - 30 }}>
-          {tooltip.text}
-        </div>
+        <ChartTooltip at={tooltip}>{tooltip.text}</ChartTooltip>
       )}
     </div>
   );
 }
 
-function ChartsPanel({ dailyStats, monthlyStats, onSelectRange }) {
+// `fill` stretches the charts over the free height instead of their minimum.
+function ChartsPanel({ dailyStats, monthlyStats, onSelectRange, fill }) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
@@ -501,7 +525,7 @@ function ChartsPanel({ dailyStats, monthlyStats, onSelectRange }) {
         <span>DAILY ACTIVITY</span>
       </div>
       {!collapsed && (
-        <div className="charts-panel">
+        <div className={`charts-panel ${fill ? 'fill' : ''}`}>
           <div className="charts-container">
             <LineChart data={dailyStats} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
             <ModelChart data={dailyStats} title="MODEL SPLIT" onSelectRange={onSelectRange} />
@@ -951,21 +975,10 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
 }
 
 function Rollup({ aggregate, beads, machines, localSpend }) {
-  const [collapsed, setCollapsed] = useState(() => {
-    const stored = localStorage.getItem('rollupCollapsed');
-    if (stored !== null) return stored === 'true';
-    return window.matchMedia('(max-height: 820px)').matches;
-  });
+  const [collapsed, setCollapsed] = useStoredCollapse('rollupCollapsed',
+    () => window.matchMedia('(max-height: 820px)').matches);
 
   if (!aggregate) return null;
-
-  const toggle = () => {
-    setCollapsed(c => {
-      const next = !c;
-      localStorage.setItem('rollupCollapsed', String(next));
-      return next;
-    });
-  };
 
   const models = Object.entries(aggregate.tokensByModel || {});
   const subModels = Object.entries(aggregate.subagentTokensByModel || {});
@@ -989,7 +1002,7 @@ function Rollup({ aggregate, beads, machines, localSpend }) {
 
   return (
     <>
-      <div className="rollup-toggle" {...clickableProps(toggle)}>
+      <div className="rollup-toggle" {...clickableProps(() => setCollapsed(!collapsed))}>
         <span className={`rollup-toggle-arrow ${collapsed ? 'collapsed' : ''}`}>▼</span>
         <span>ROLLUP</span>
         {collapsed && <span className="rollup-digest">{digestParts.join(' · ')}</span>}
@@ -1103,19 +1116,25 @@ function rangeQuery(timeRange, sep) {
 }
 
 function SessionsPane({ loading, sessions, tableProps }) {
+  let table;
   if (loading) {
-    return <div className="loading"><span className="loading-pulse">Loading sessions...</span></div>;
+    table = <div className="loading"><span className="loading-pulse">Loading sessions...</span></div>;
+  } else if (sessions.length === 0) {
+    table = <div className="empty-state">No sessions found</div>;
+  } else {
+    table = <SessionTable sessions={sessions} {...tableProps} />;
   }
-  if (sessions.length === 0) {
-    return <div className="empty-state">No sessions found</div>;
-  }
-  return <SessionTable sessions={sessions} {...tableProps} />;
+  return <div className="sessions-pane">{table}</div>;
 }
 
-function ContentHeader({ title, sessionCount, totalCost, totalDurationMs }) {
+// Summarizes the current view and folds the sessions table beneath it.
+function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableShown, onToggleTable }) {
   return (
-    <div className="content-header">
-      <span className="content-title">{title}</span>
+    <div className="content-header" {...clickableProps(onToggleTable)} aria-expanded={tableShown}>
+      <span className="content-title">
+        <span className={`charts-toggle-arrow ${tableShown ? '' : 'collapsed'}`}>▼</span>
+        <span>{title}</span>
+      </span>
       <div className="content-stats">
         <span>Sessions: <strong>{sessionCount || 0}</strong></span>
         <span>Cost: <strong style={{color: 'var(--amber)'}}>{formatCost(totalCost)}</strong></span>
@@ -1151,6 +1170,23 @@ function App() {
   const [machines, setMachines] = useState([]);
   const [duplicates, setDuplicates] = useState([]);
   const [planUsage, setPlanUsage] = useState(null);
+  const [sessionsCollapsed, setSessionsCollapsed] = useStoredCollapse('sessionsCollapsed', () => true);
+  const [filterShowsSessions, setFilterShowsSessions] = useState(false);
+
+  // Searching or filtering shows the table without changing the stored choice.
+  const sessionsShown = !sessionsCollapsed || filterShowsSessions;
+  const applyFilters = (query, wip) => {
+    setSearchQuery(query);
+    setWipFilter(wip);
+    setFilterShowsSessions(query.trim() !== '' || wip);
+  };
+  const tableToggle = {
+    tableShown: sessionsShown,
+    onToggleTable: () => {
+      setSessionsCollapsed(sessionsShown);
+      setFilterShowsSessions(false);
+    },
+  };
 
   const localMachine = globalBeads?.machine ?? null;
 
@@ -1349,9 +1385,9 @@ function App() {
     content = (
       <>
         <ContentHeader title="All Projects" sessionCount={stats.sessionCount}
-          totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} />
-        <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject, localPathFor: (s) => localPaths[s.projectKey] }} />
+          totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
+        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
+          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject, localPathFor: (s) => localPaths[s.projectKey] }} />}
         <Rollup aggregate={stats} beads={beadsStats} machines={machines} localSpend={localStats?.totalCost} />
       </>
     );
@@ -1364,9 +1400,9 @@ function App() {
       <>
         <ContentHeader title={currentProject.name}
           sessionCount={projectStats ? projectStats.sessionCount : currentProject.sessionCount}
-          totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} />
-        <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, localPathFor: () => currentProject.localPath }} />
+          totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
+        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
+          tableProps={{ ...tableProps, localPathFor: () => currentProject.localPath }} />}
         <Rollup aggregate={agg} beads={beadsStats} machines={machines} localSpend={localProjectStats?.totalCost} />
       </>
     );
@@ -1376,8 +1412,8 @@ function App() {
 
   return (
     <>
-      <TopBar stats={stats} searchQuery={searchQuery} onSearch={setSearchQuery}
-        wipFilter={wipFilter} onToggleWip={() => setWipFilter(f => !f)} wipCount={totalWipCount}
+      <TopBar stats={stats} searchQuery={searchQuery} onSearch={(q) => applyFilters(q, wipFilter)}
+        wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipCount={totalWipCount}
         timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} beads={globalBeads}
         machines={machines} selectedMachine={selectedMachine} onSelectMachine={(m) => { setSearchResults(null); setSelectedMachine(m); }}
         localSpend={localStats?.totalCost} planUsage={planUsage} />
@@ -1391,7 +1427,7 @@ function App() {
           wipCounts={wipCounts}
         />
         <div className="content">
-          <ChartsPanel dailyStats={dailyStats} monthlyStats={monthlyStats}
+          <ChartsPanel dailyStats={dailyStats} monthlyStats={monthlyStats} fill={!sessionsShown}
             onSelectRange={(from, to) => setTimeRange({ from, to })} />
           {content}
         </div>
