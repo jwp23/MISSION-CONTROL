@@ -87,6 +87,12 @@ Each session file is a sequence of JSON lines containing user messages, assistan
 - **Tool usage** -- counts of Edit, Write, Bash, Grep, etc.
 - **Turn count** -- number of assistant responses
 
+Claude Code writes one line per content block and copies earlier messages into resumed sessions, so usage is counted once per API message.
+
+### Checking the counts
+
+`npm run reconcile` compares the dashboard's token counts with the totals Claude Code records in `~/.claude.json`, and fails when recent sessions typically disagree. The pre-push hook runs it; enable the hooks with `git config core.hooksPath .beads/hooks`.
+
 ### Pricing
 
 MISSION-CONTROL fetches Claude API pricing from LiteLLM's community JSON at startup and refreshes it every 24 hours while running. Prices are stored as dated entries in `pricing-history.json` (gitignored, seeded with a baseline on first run). This ensures historical sessions retain the pricing in effect on their date, rather than being repriced at current rates. Models that charge more for prompts over 100,000 tokens (cache reads and writes included) are costed at the higher rates for those messages; a snapshot recorded without those rates borrows them from a later one with the same base rates. The app is offline-safe — if LiteLLM is unreachable, it falls back to the last known historical pricing.

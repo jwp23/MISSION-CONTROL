@@ -4,6 +4,7 @@ const config = require('./config');
 const parser = require('./parser');
 const { projectKey, displayNames, COWORK_KEY } = require('./project-key');
 const { resolveWithin } = require('./paths');
+const { withoutMessages } = require('./message-tally');
 
 /**
  * Encode a project path to match Claude Code's directory naming
@@ -196,12 +197,29 @@ function groupSubagentsByParent(subagentFiles) {
 }
 
 /**
+ * A subagent transcript can repeat messages the session already holds. Take
+ * those out of the subagent's metrics and record the rest as the session's.
+ */
+function dropRepeatedMessages(parent, subagent) {
+  const repeated = [];
+  for (const [key, message] of subagent.messages) {
+    if (parent.messages.has(key)) {
+      repeated.push(message);
+    } else {
+      parent.messages.set(key, { ...message, fromSubagent: true });
+    }
+  }
+  subagent.metrics = withoutMessages(subagent.metrics, repeated);
+}
+
+/**
  * Parse each subagent file and merge its metrics into the parent session.
  */
 async function mergeSubagentFiles(parsed, subFiles) {
   for (const subFile of subFiles) {
     try {
       const subParsed = await parser.parseSessionFile(subFile.filePath);
+      dropRepeatedMessages(parsed, subParsed);
       mergeSubagentMetrics(parsed, subParsed);
     } catch (err) {
       console.error(`Error parsing subagent ${subFile.filePath}: ${err.message}`);
@@ -431,7 +449,32 @@ function dedupeBySessionId(sessions, { localMachine = null } = {}) {
     }
   }
 
-  return { sessions: deduped, duplicates };
+  return { sessions: countMessagesOnce(deduped), duplicates };
+}
+
+/**
+ * Resuming or forking a session copies earlier messages into the new
+ * transcript. Each stays with the session that ended first; the others are
+ * returned as copies with it removed, leaving the cached objects intact.
+ */
+function countMessagesOnce(sessions) {
+  const oldestFirst = sessions.toSorted((a, b) =>
+    (a.firstTimestamp || 0) - (b.firstTimestamp || 0)
+    || (a.lastTimestamp || 0) - (b.lastTimestamp || 0)
+    || String(a.sessionId).localeCompare(String(b.sessionId)));
+  const claimed = new Set();
+  const adjusted = new Map();
+
+  for (const s of oldestFirst) {
+    const repeated = [];
+    for (const [key, message] of s.messages ?? []) {
+      if (claimed.has(key)) repeated.push(message);
+      else claimed.add(key);
+    }
+    if (repeated.length > 0) adjusted.set(s, { ...s, metrics: withoutMessages(s.metrics, repeated) });
+  }
+
+  return sessions.map(s => adjusted.get(s) ?? s);
 }
 
 function preferredSession(a, b, precedence) {

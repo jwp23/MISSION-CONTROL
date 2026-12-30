@@ -136,11 +136,13 @@ app.get('/api/duplicates', (req, res) => {
 // Get detailed metrics for a single session
 app.get('/api/sessions/:sessionId', async (req, res) => {
   try {
-    const cached = Array.from(scanner.sessionCache.values())
-      .find(s => s.sessionId === req.params.sessionId);
+    // Scoped so the totals agree with the session lists
+    const found = scoped(cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
 
-    if (cached) {
-      res.json(cached);
+    if (found) {
+      // The message ledger is bookkeeping, not part of the response
+      const { messages, ...detail } = found;
+      res.json(detail);
     } else {
       res.status(404).json({ error: 'Session not found in cache. Load the project first.' });
     }
