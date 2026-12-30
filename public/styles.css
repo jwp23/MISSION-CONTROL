@@ -267,7 +267,7 @@ body {
   background: var(--bg-tertiary);
 }
 
-/* Project column in session table; names have no length limit, so the cell truncates them */
+/* Project column in session table; names have no length limit, so the link truncates them */
 .session-table .col-project,
 .session-table th.col-project {
   width: 130px;
@@ -275,9 +275,17 @@ body {
 }
 
 .project-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
   color: var(--green-dim);
   cursor: pointer;
 }
+
+/* A path ends in the project's own name, so the ellipsis goes at the start; <bdi> keeps the text left-to-right */
+.project-link.is-path { direction: rtl; }
 
 .project-link:hover {
   color: var(--green);
