@@ -6,6 +6,7 @@ const parser = require('./parser');
 const restore = require('./restore');
 const sessionState = require('./session-state');
 const timerange = require('./timerange');
+const { dailyUsage, usagePoints } = require('./usage-points');
 const beads = require('./beads');
 const planUsage = require('./plan-usage');
 
@@ -218,32 +219,17 @@ app.get('/api/stats', async (req, res) => {
 // Daily stats — aggregate tokens and cost per day
 app.get('/api/daily-stats', async (req, res) => {
   try {
-    const sessions = scoped(cachedSessions(), req.query);
-    const dailyMap = {}; // 'YYYY-MM-DD' -> { tokens, cost, sessions, durationMs }
+    res.json(dailyUsage(scoped(cachedSessions(), req.query)));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
-    for (const s of sessions) {
-      if (!s.firstTimestamp) continue;
-      const date = new Date(s.firstTimestamp).toISOString().split('T')[0];
-      if (!dailyMap[date]) {
-        dailyMap[date] = { date, tokens: 0, cost: 0, sessions: 0, durationMs: 0, models: {} };
-      }
-      dailyMap[date].tokens += s.metrics.totalInputTokens + s.metrics.totalOutputTokens +
-                               s.metrics.totalCacheReadTokens + s.metrics.totalCacheWriteTokens;
-      dailyMap[date].cost += s.metrics.totalCost;
-      dailyMap[date].sessions++;
-      dailyMap[date].durationMs += s.metrics.totalDurationMs;
-      // Aggregate model token usage per day
-      for (const [model, mtokens] of Object.entries(s.metrics.tokensByModel || {})) {
-        if (!dailyMap[date].models[model]) {
-          dailyMap[date].models[model] = 0;
-        }
-        dailyMap[date].models[model] += mtokens.input + mtokens.output + mtokens.cacheRead + mtokens.cacheWrite;
-      }
-    }
-
-    // Sort by date
-    const daily = Object.values(dailyMap).sort((a, b) => a.date.localeCompare(b.date));
-    res.json(daily);
+// Usage for the charts — per day, week or month depending on the length of the window
+app.get('/api/usage-stats', async (req, res) => {
+  try {
+    const daily = dailyUsage(scoped(cachedSessions(), req.query));
+    res.json(usagePoints(daily, timerange.parseRange(req.query)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
