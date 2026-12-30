@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { labelIntervalFor } from "./chart-layout.mjs";
+import { areaVertices, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
+import { MONTHS, axisLabel, tooltipLabel } from "./period-labels.mjs";
 
 // --- Utility Functions ---
 
@@ -38,12 +39,6 @@ function formatDate(ts) {
   return `${d.getFullYear()}-${month}-${day} ${hours}:${mins}`;
 }
 
-function shortDate(dateStr) {
-  // 'YYYY-MM-DD' -> 'M/D'
-  const [, m, d] = dateStr.split('-');
-  return `${Number.parseInt(m)}/${Number.parseInt(d)}`;
-}
-
 // Accessibility props for clickable non-form elements: keyboard activation +
 // button role so they work for screen readers and tabbing.
 function clickableProps(onActivate) {
@@ -77,10 +72,11 @@ function useStoredCollapse(key, defaultCollapsed) {
 // --- Chart Components ---
 
 // The charts share their side margins so that days line up from chart to chart.
-const PLOT_LEFT = 56, PLOT_RIGHT = 40;
+// Labels are centered on their point, so each margin holds half of the widest one.
+const PLOT_LEFT = 56, PLOT_RIGHT = 48;
 
-// Widest x-axis labels in px, with a gap: "12/30" and "Dec '26".
-const DAY_LABEL_WIDTH = 46, MONTH_LABEL_WIDTH = 54;
+// Widest x-axis labels in px, with a gap: "12/30", "Week of 12/30" and "Dec '26".
+const LABEL_WIDTHS = { day: 46, week: 104, month: 54 };
 
 // Rendered size of an element, for drawing a chart 1:1 in px: text keeps its size
 // and nothing is stretched, whatever shape the panel has.
@@ -140,7 +136,7 @@ function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
     onMouseDown: (e) => setDrag({ x0: svgX(e), x1: svgX(e) }),
     onMouseMove: (e) => drag && setDrag({ ...drag, x1: svgX(e) }),
     onMouseUp: () => {
-      if (drag && Math.abs(drag.x1 - drag.x0) > 4 && count > 1) {
+      if (drag && Math.abs(drag.x1 - drag.x0) > 4) {
         const [a, b] = [toIdx(Math.min(drag.x0, drag.x1)), toIdx(Math.max(drag.x0, drag.x1))];
         onDone(a, b);
       }
@@ -150,14 +146,15 @@ function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
   };
 }
 
-function LineChart({ data, title, onSelectRange }) {
+// `data` holds one point per `unit` ('day', 'week' or 'month').
+function LineChart({ data, unit, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
   const [svgRef, { width: W, height: H }] = useElementSize();
   const padL = PLOT_LEFT, padR = PLOT_RIGHT, padT = 8, padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].date, data[b].date));
+  const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].start, data[b].end));
 
   if (!data || data.length === 0) return null;
 
@@ -175,7 +172,7 @@ function LineChart({ data, title, onSelectRange }) {
   const tokenLine = tokenPoints.join(' ');
   const costLine = costPoints.join(' ');
 
-  // Area fill paths
+  // Area fill paths; a single point has no width to fill
   const tokenArea = `M${tokenPoints[0]} ${tokenPoints.join(' L')} L${xAt(data.length - 1)},${padT + plotH} L${padL},${padT + plotH} Z`;
   const costArea = `M${costPoints[0]} ${costPoints.join(' L')} L${xAt(data.length - 1)},${padT + plotH} L${padL},${padT + plotH} Z`;
 
@@ -183,7 +180,7 @@ function LineChart({ data, title, onSelectRange }) {
   const yTicks = 3;
   const tokenStep = maxTokens / yTicks;
 
-  const labelInterval = labelIntervalFor(data.length, plotW, DAY_LABEL_WIDTH);
+  const labelInterval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS[unit]);
 
   return (
     <div className="chart-wrapper">
@@ -215,32 +212,32 @@ function LineChart({ data, title, onSelectRange }) {
           );
         })}
         {/* Token area + line */}
-        <path d={tokenArea} fill="#ff6b35" opacity="0.1" />
+        {data.length > 1 && <path d={tokenArea} fill="#ff6b35" opacity="0.1" />}
         <polyline points={tokenLine} fill="none" stroke="#ff6b35" strokeWidth="1.5" />
         {data.map((d, i) => (
-          <circle key={d.date} cx={xAt(i)} cy={yTokens(d.tokens)} r="2.5" fill="#ff6b35"
+          <circle key={d.start} cx={xAt(i)} cy={yTokens(d.tokens)} r="2.5" fill="#ff6b35"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${shortDate(d.date)}: ${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`
+              text: `${tooltipLabel(unit, d)}: ${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`
             })}
           />
         ))}
         {/* Cost area + line */}
-        <path d={costArea} fill="#4da6ff" opacity="0.08" />
+        {data.length > 1 && <path d={costArea} fill="#4da6ff" opacity="0.08" />}
         <polyline points={costLine} fill="none" stroke="#4da6ff" strokeWidth="1.5" strokeDasharray="3,2" />
         {data.map((d, i) => (
-          <circle key={d.date} cx={xAt(i)} cy={yCost(d.cost)} r="2" fill="#4da6ff"
+          <circle key={d.start} cx={xAt(i)} cy={yCost(d.cost)} r="2" fill="#4da6ff"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${shortDate(d.date)}: ${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`
+              text: `${tooltipLabel(unit, d)}: ${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`
             })}
           />
         ))}
         {/* X-axis labels */}
         {data.map((d, i) => (
           i % labelInterval === 0 ? (
-            <text key={d.date} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
-              {shortDate(d.date)}
+            <text key={d.start} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
+              {axisLabel(unit, d)}
             </text>
           ) : null
         ))}
@@ -258,7 +255,7 @@ const LEGEND_LIMIT = 6;
 
 // One-line legend: the top models by average daily share that fit, then "+N" for
 // every model not named on the line, which opens a floating list of all of them.
-function ModelLegend({ split }) {
+function ModelLegend({ models }) {
   const lineRef = useRef(null);
   const [named, setNamed] = useState(0);
   const [listAt, setListAt] = useState(null);
@@ -275,7 +272,7 @@ function ModelLegend({ split }) {
     return () => observer.disconnect();
   }, [countNamed]);
 
-  const unnamed = split.models.length - named;
+  const unnamed = models.length - named;
   const openBelow = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     setListAt({ top: r.bottom + 4, right: document.documentElement.clientWidth - r.right });
@@ -284,7 +281,7 @@ function ModelLegend({ split }) {
   return (
     <div className="chart-legend model-legend">
       <div className="legend-line" ref={lineRef}>
-        {split.models.slice(0, LEGEND_LIMIT).map(m => (
+        {models.slice(0, LEGEND_LIMIT).map(m => (
           <span className="legend-item" data-model key={m.name}>
             <span className="legend-dot" style={{background: m.color}}></span>
             {m.name}
@@ -292,7 +289,7 @@ function ModelLegend({ split }) {
         ))}
       </div>
       <button type="button" className="legend-more" popoverTarget="model-list" onClick={openBelow}
-        aria-label={`Show all ${split.models.length} models`}
+        aria-label={`Show all ${models.length} models`}
         style={{ visibility: unnamed > 0 ? 'visible' : 'hidden' }}>
         +{unnamed}
       </button>
@@ -302,7 +299,7 @@ function ModelLegend({ split }) {
             <tr><th>Model</th><th>Avg daily share</th><th>Tokens</th></tr>
           </thead>
           <tbody>
-            {split.models.map(m => (
+            {models.map(m => (
               <tr key={m.name}>
                 <td><span className="legend-dot" style={{background: m.color}}></span>{' '}{m.name}</td>
                 <td>{formatShare(m.share)}</td>
@@ -316,38 +313,42 @@ function ModelLegend({ split }) {
   );
 }
 
-function ModelChart({ data, title, onSelectRange }) {
+// `data` holds one point per `unit`; `days` holds the same usage per day, because the
+// legend ranks models by their daily share whatever the points cover.
+function ModelChart({ data, unit, days, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
   const [svgRef, { width: W, height: H }] = useElementSize();
   const padL = PLOT_LEFT, padR = PLOT_RIGHT, padT = 8, padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].date, data[b].date));
+  const ds = useDragSelect(padL, plotW, data ? data.length : 0, (a, b) => onSelectRange(data[a].start, data[b].end));
 
   if (!data || data.length === 0) return null;
 
-  const split = splitModels(data);
+  const split = splitModels(data.map(({ start, models }) => ({ date: start, models })));
 
   const xAt = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
 
   // Stack one area per model, bottom to top.
+  const vertices = areaVertices(data.length, padL, plotW);
   const stacked = split.days.map(() => 0);
   const areas = split.order.map(name => {
-    const bottom = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    const bottom = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
     split.days.forEach((d, i) => { stacked[i] += d.models.find(m => m.name === name)?.share ?? 0; });
-    const top = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    const top = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
     return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
   });
 
-  const labelInterval = labelIntervalFor(data.length, plotW, DAY_LABEL_WIDTH);
+  const bands = hoverBands(data.length, padL, plotW);
+  const labelInterval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS[unit]);
 
   return (
     <div className="chart-wrapper">
       <div className="chart-header">
         <div className="chart-title">{title}</div>
-        <ModelLegend split={split} />
+        <ModelLegend models={splitModels(days).models} />
       </div>
       <svg className="chart-svg" ref={svgRef} aria-label={title}
         onMouseDown={ds.onMouseDown} onMouseMove={ds.onMouseMove} onMouseUp={ds.onMouseUp}
@@ -367,16 +368,16 @@ function ModelChart({ data, title, onSelectRange }) {
         ))}
         {/* Hover targets */}
         {split.days.map((d, i) => (
-          <rect key={d.date} x={xAt(i) - (plotW / data.length / 2)} y={padT} width={plotW / data.length} height={plotH}
+          <rect key={d.date} x={bands[i].x} y={padT} width={bands[i].width} height={plotH}
             fill="transparent" cursor="pointer"
-            onMouseEnter={(e) => setTooltip({ x: e.clientX, y: e.clientY, day: d })}
+            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, label: tooltipLabel(unit, data[i]), usage: d })}
           />
         ))}
         {/* X-axis labels */}
         {data.map((d, i) => (
           i % labelInterval === 0 ? (
-            <text key={d.date} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
-              {shortDate(d.date)}
+            <text key={d.start} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
+              {axisLabel(unit, d)}
             </text>
           ) : null
         ))}
@@ -384,8 +385,8 @@ function ModelChart({ data, title, onSelectRange }) {
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>
-          <div>{shortDate(tooltip.day.date)}: {formatTokens(tooltip.day.total)} tokens</div>
-          {tooltip.day.models.map(m => (
+          <div>{tooltip.label}: {formatTokens(tooltip.usage.total)} tokens</div>
+          {tooltip.usage.models.map(m => (
             <div className="tooltip-model" key={m.name}>
               <span className="legend-dot" style={{background: m.color}}></span>
               <span>{m.name}</span>
@@ -415,7 +416,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
 
   const barWidth = Math.min(plotW / data.length * 0.6, 80);
   const barGap = plotW / data.length;
-  const labelInterval = labelIntervalFor(data.length, plotW, MONTH_LABEL_WIDTH);
+  const labelInterval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS.month);
 
   const xAt = (i) => padL + barGap * i + barGap / 2;
 
@@ -438,8 +439,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
   // Format month label
   const monthLabel = (m) => {
     const [y, mo] = m.split('-');
-    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    return data.length > 12 ? `${months[Number.parseInt(mo) - 1]} '${y.slice(2)}` : months[Number.parseInt(mo) - 1];
+    return data.length > 12 ? `${MONTHS[Number.parseInt(mo) - 1]} '${y.slice(2)}` : MONTHS[Number.parseInt(mo) - 1];
   };
 
   return (
@@ -515,20 +515,20 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
 }
 
 // `fill` stretches the charts over the free height instead of their minimum.
-function ChartsPanel({ dailyStats, monthlyStats, onSelectRange, fill }) {
+function ChartsPanel({ usage, dailyStats, monthlyStats, onSelectRange, fill }) {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
     <>
       <div className="charts-toggle" {...clickableProps(() => setCollapsed(!collapsed))}>
         <span className={`charts-toggle-arrow ${collapsed ? 'collapsed' : ''}`}>▼</span>
-        <span>DAILY ACTIVITY</span>
+        <span>ACTIVITY</span>
       </div>
       {!collapsed && (
         <div className={`charts-panel ${fill ? 'fill' : ''}`}>
           <div className="charts-container">
-            <LineChart data={dailyStats} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
-            <ModelChart data={dailyStats} title="MODEL SPLIT" onSelectRange={onSelectRange} />
+            <LineChart data={usage.points} unit={usage.unit} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
+            <ModelChart data={usage.points} unit={usage.unit} days={dailyStats} title="MODEL SPLIT" onSelectRange={onSelectRange} />
             <MonthlySpendChart data={monthlyStats} title="MONTHLY SPEND vs MAX PLAN" onSelectRange={onSelectRange} />
           </div>
         </div>
@@ -1150,6 +1150,7 @@ function App() {
   const [selectedProject, setSelectedProject] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState({});
+  const [usage, setUsage] = useState({ unit: 'day', points: [] });
   const [dailyStats, setDailyStats] = useState([]);
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
@@ -1246,11 +1247,12 @@ function App() {
     let cancelled = false;
     setLoadingSessions(true);
 
-    const load = (url, setter, onError) =>
+    const load = (url, setter, onError) => {
       fetch(url)
         .then(r => r.json())
         .then(data => { if (!cancelled) setter(data); })
         .catch(onError || console.error);
+    };
 
     load(`/api/stats${scopeQS('?', { project: false })}`, setStats);
 
@@ -1260,6 +1262,7 @@ function App() {
     if (selectedProject !== '__all__') load(`/api/stats${scopeQS('?')}`, setProjectStats);
     load(`/api/sessions/all${scopeQS('?')}`, data => { setSessions(data); setLoadingSessions(false); },
       err => { if (cancelled) return; console.error('Failed to load sessions:', err); setLoadingSessions(false); });
+    load(`/api/usage-stats${scopeQS('?')}`, setUsage);
     load(`/api/daily-stats${scopeQS('?')}`, setDailyStats);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
@@ -1428,7 +1431,7 @@ function App() {
           wipCounts={wipCounts}
         />
         <div className="content">
-          <ChartsPanel dailyStats={dailyStats} monthlyStats={monthlyStats} fill={!sessionsShown}
+          <ChartsPanel usage={usage} dailyStats={dailyStats} monthlyStats={monthlyStats} fill={!sessionsShown}
             onSelectRange={(from, to) => setTimeRange({ from, to })} />
           {content}
         </div>

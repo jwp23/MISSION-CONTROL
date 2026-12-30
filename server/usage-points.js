@@ -1,0 +1,86 @@
+'use strict';
+// Token and cost usage over time: per day, and grouped for charts of long windows.
+// Dates are UTC days as 'YYYY-MM-DD'.
+
+const DAY_MS = 86_400_000;
+const MAX_DAYS_PLOTTED_DAILY = 90;
+
+const toDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+function addUsage(total, { tokens, cost, sessions, durationMs, models }) {
+  total.tokens += tokens;
+  total.cost += cost;
+  total.sessions += sessions;
+  total.durationMs += durationMs;
+  for (const [model, n] of Object.entries(models)) {
+    total.models[model] = (Object.hasOwn(total.models, model) ? total.models[model] : 0) + n;
+  }
+}
+
+const noUsage = () => ({ tokens: 0, cost: 0, sessions: 0, durationMs: 0, models: {} });
+
+/** Usage per day, oldest first, for the days on which a session started. */
+function dailyUsage(sessions) {
+  const byDate = new Map();
+  for (const { firstTimestamp, metrics } of sessions) {
+    if (!firstTimestamp) continue;
+    const date = toDate(firstTimestamp);
+    if (!byDate.has(date)) byDate.set(date, { date, ...noUsage() });
+    addUsage(byDate.get(date), {
+      tokens: metrics.totalInputTokens + metrics.totalOutputTokens +
+              metrics.totalCacheReadTokens + metrics.totalCacheWriteTokens,
+      cost: metrics.totalCost,
+      sessions: 1,
+      durationMs: metrics.totalDurationMs,
+      models: Object.fromEntries(Object.entries(metrics.tokensByModel || {})
+        .map(([model, t]) => [model, t.input + t.output + t.cacheRead + t.cacheWrite]))
+    });
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** What one chart point covers in a window from `from` to `to` (ms, both days included). */
+function unitFor(from, to) {
+  if (Math.floor(to / DAY_MS) - Math.floor(from / DAY_MS) < MAX_DAYS_PLOTTED_DAILY) return 'day';
+  const first = new Date(from);
+  const aYearLater = Date.UTC(first.getUTCFullYear() + 1, first.getUTCMonth(), first.getUTCDate());
+  return to < aYearLater ? 'week' : 'month';
+}
+
+/** First and last day (ms) of the day, week (from Monday) or month that `date` is in. */
+function periodAround(date, unit) {
+  const day = new Date(date);
+  if (unit === 'week') {
+    const monday = day.getTime() - (day.getUTCDay() + 6) % 7 * DAY_MS;
+    return { start: monday, end: monday + 6 * DAY_MS };
+  }
+  if (unit === 'month') {
+    const [year, month] = [day.getUTCFullYear(), day.getUTCMonth()];
+    return { start: Date.UTC(year, month, 1), end: Date.UTC(year, month + 1, 0) };
+  }
+  return { start: day.getTime(), end: day.getTime() };
+}
+
+/**
+ * Chart points for `days` (from dailyUsage): one per day, week or month with usage,
+ * depending on how long the window is. The window is `range` (from timerange.parseRange);
+ * an open end falls back to the data. `start` and `end` are the whole period's first and
+ * last day, and `partial` says that the range leaves out some of it.
+ */
+function usagePoints(days, range) {
+  if (days.length === 0 && (range.from === null || range.to === null)) return { unit: 'day', points: [] };
+  const unit = unitFor(range.from ?? Date.parse(days[0].date), range.to ?? Date.parse(days.at(-1).date));
+
+  const byStart = new Map();
+  for (const day of days) {
+    const { start, end } = periodAround(day.date, unit);
+    if (!byStart.has(start)) {
+      const partial = (range.from !== null && start < range.from) || (range.to !== null && end > range.to);
+      byStart.set(start, { start: toDate(start), end: toDate(end), partial, ...noUsage() });
+    }
+    addUsage(byStart.get(start), day);
+  }
+  return { unit, points: [...byStart.values()] };
+}
+
+module.exports = { dailyUsage, usagePoints };

@@ -86,6 +86,7 @@ const byShare = (a, b) => b.share - a.share || a.name.localeCompare(b.name);
 // share: the mean, over the days with usage, of its percentage of that day's
 // tokens. Averaging shares rather than summing tokens keeps a few heavy days from
 // outranking the models in regular use. Each day lists the models used that day.
+// Entries may also cover a week or a month; `models` then averages over those instead.
 export function splitModels(days) {
   const usage = days.map(d => {
     const tokens = new Map();

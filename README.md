@@ -10,7 +10,7 @@ Built for anyone using [Claude Code](https://docs.anthropic.com/en/docs/claude-c
 - **Parses session data** from Claude Code's JSONL files to extract token counts, costs, models used, tools called, and auto-generated summaries
 - **Calculates costs** per session using pricing fetched from LiteLLM at startup and refreshed daily
 - **Estimates time saved** based on a configurable multiplier (e.g., "this would have taken 8x longer without Claude")
-- **Interactive charts** -- daily usage trends, model split over time, monthly spend vs. plan limits
+- **Interactive charts** -- usage trends, model split over time, monthly spend vs. plan limits
 - **Time-window filtering** -- drag horizontally on any chart (Grafana-style) to select a date range; all dashboard stats and tables instantly filter to your window. Hit Esc or the reset chip to clear.
 - **Beads integration** -- projects with a `.beads/` directory show BEADS (closed/created) and $/BEAD cost-per-bead metrics, aggregated across projects when none selected, read-only from `bd export`
 - **Session management** -- mark sessions as WIP/Complete, edit summaries, search across all sessions; adaptive layout hides lower-priority columns on smaller screens for legibility
@@ -154,10 +154,10 @@ Global stats at a glance -- project count, session count, total estimated cost, 
 All discovered projects listed with session counts. Green indicators show which projects have active Claude Code sessions running. Click a project to filter, or "All Projects" for the aggregate view.
 
 ### Charts Panel (collapsible)
-Each chart takes a full-width row. The charts fill the free height while the session table is folded, and shrink when it is open. Drag across a chart to zoom into a period.
+Each chart takes a full-width row. The charts fill the free height while the session table is folded, and shrink when it is open. Drag across a chart to zoom into a period. Usage Over Time and Model Split plot a point per day for windows up to 90 days, per week (from Monday, UTC) up to a year, and per month beyond that; dragging over weeks or months selects all of their days.
 
-- **Usage Over Time** -- Token usage and cost per day (dual-axis line chart)
-- **Model Split** -- Percentage breakdown of token usage per day, one band and color per model. The legend names up to six models with the highest average daily share; `+N` lists every model. Hover a day to see its models, largest first
+- **Usage Over Time** -- Token usage and cost over time (dual-axis line chart)
+- **Model Split** -- Percentage breakdown of token usage over time, one band and color per model. The legend names up to six models with the highest average daily share; `+N` lists every model. Hover the chart to see a point's models, largest first
 - **Monthly Spend** -- Bar chart of monthly costs with a $100/month reference line
 
 ### Session Table (collapsible)
@@ -192,6 +192,7 @@ All endpoints return JSON.
 | `GET` | `/api/search?q=query` | Search sessions by summary or ID |
 | `GET` | `/api/stats` | Global aggregate statistics |
 | `GET` | `/api/daily-stats` | Daily token/cost breakdown (filterable by project) |
+| `GET` | `/api/usage-stats` | Token/cost breakdown per day, week or month, depending on the length of the window (filterable by project) |
 | `GET` | `/api/monthly-stats` | Monthly token/cost breakdown (filterable by project) |
 | `GET` | `/api/machines` | Per-machine totals; `[]` when there is a single source |
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |

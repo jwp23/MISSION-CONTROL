@@ -29,6 +29,24 @@ function accepts(host, port) {
   });
 }
 
+async function getJson(port, urlPath) {
+  const response = await fetch(`http://127.0.0.1:${port}${urlPath}`);
+  return response.json();
+}
+
+/** One session of 10 tokens, started at noon UTC on `date`. */
+function writeSession(claudeDir, date) {
+  const dir = path.join(claudeDir, 'projects', '-tmp-usage');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${date}.jsonl`), JSON.stringify({
+    type: 'assistant', sessionId: date, timestamp: `${date}T12:00:00Z`, requestId: `req-${date}`,
+    message: {
+      id: `msg-${date}`, model: 'claude-opus-5', content: [{ type: 'text', text: 'done' }],
+      usage: { input_tokens: 4, output_tokens: 6 }
+    }
+  }));
+}
+
 async function statusFor(hostHeader, port, urlPath) {
   const request = http.get({ host: '127.0.0.1', port, path: urlPath, headers: { host: hostHeader } });
   const [response] = await once(request, 'response');
@@ -47,7 +65,9 @@ describe('dashboard server', () => {
     fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
     port = await freePort();
     fs.writeFileSync(path.join(root, 'config.json'),
-      JSON.stringify({ port, claudeDir: path.join(root, '.claude') }));
+      JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+
+    for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
 
     server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
       env: { ...process.env, HOME: root },
@@ -92,5 +112,22 @@ describe('dashboard server', () => {
     for (const urlPath of ['/api/config', '/']) {
       assert.equal(await statusFor(`rebound.example:${port}`, port, urlPath), 403, urlPath);
     }
+  });
+
+  it('groups usage by the length of the window and leaves the daily stats daily', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    const summary = ({ unit, points }) => [unit, points.map((p) => [p.start, p.end, p.tokens, p.models])];
+    const opus = (n) => ({ 'claude-opus-5': n });
+
+    assert.deepEqual(summary(await getJson(port, '/api/usage-stats')), ['week', [
+      ['2026-01-05', '2026-01-11', 20, opus(20)],
+      ['2026-06-29', '2026-07-05', 10, opus(10)],
+    ]]);
+    assert.deepEqual(summary(await getJson(port, '/api/usage-stats?from=2026-01-05&to=2026-01-11')), ['day', [
+      ['2026-01-05', '2026-01-05', 10, opus(10)],
+      ['2026-01-06', '2026-01-06', 10, opus(10)],
+    ]]);
+    const daily = await getJson(port, '/api/daily-stats');
+    assert.deepEqual(daily.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10]]);
   });
 });
