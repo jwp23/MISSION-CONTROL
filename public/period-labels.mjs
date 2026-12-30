@@ -19,3 +19,8 @@ export function tooltipLabel(unit, point) {
   const covered = start === end ? day(start) : `${day(start)}–${day(end)}`;
   return `${label} (partial: ${covered})`;
 }
+
+// A point's tooltip line: its label and `usage`, unless no session started in it.
+export function usageSummary(unit, point, usage) {
+  return `${tooltipLabel(unit, point)}: ${point.sessions ? usage : 'no usage'}`;
+}

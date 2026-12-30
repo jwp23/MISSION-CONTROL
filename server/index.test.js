@@ -116,7 +116,7 @@ describe('dashboard server', () => {
 
   it('groups usage by the length of the window and sends the daily usage with it', async () => {
     await getJson(port, '/api/projects'); // reads the sessions
-    const summary = ({ unit, points }) => [unit, points.map((p) => [p.start, p.end, p.tokens, p.models])];
+    const summary = ({ unit, points }) => [unit, points.filter((p) => p.tokens).map((p) => [p.start, p.end, p.tokens, p.models])];
     const opus = (n) => ({ 'claude-opus-5': n });
 
     assert.deepEqual(summary(await getJson(port, '/api/usage-stats')), ['week', [

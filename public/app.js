@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { areaVertices, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
+import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
-import { MONTHS, axisLabel, tooltipLabel } from "./period-labels.mjs";
+import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
 
 // --- Utility Functions ---
 
@@ -218,7 +218,7 @@ function LineChart({ data, unit, title, onSelectRange }) {
           <circle key={d.start} cx={xAt(i)} cy={yTokens(d.tokens)} r="2.5" fill="#ff6b35"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${tooltipLabel(unit, d)}: ${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`
+              text: usageSummary(unit, d, `${formatTokens(d.tokens)} tokens, ${formatCost(d.cost)} (${d.sessions} sessions)`)
             })}
           />
         ))}
@@ -229,7 +229,7 @@ function LineChart({ data, unit, title, onSelectRange }) {
           <circle key={d.start} cx={xAt(i)} cy={yCost(d.cost)} r="2" fill="#4da6ff"
             onMouseEnter={(e) => setTooltip({
               x: e.clientX, y: e.clientY,
-              text: `${tooltipLabel(unit, d)}: ${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`
+              text: usageSummary(unit, d, `${formatCost(d.cost)} cost, ${formatTokens(d.tokens)} tokens`)
             })}
           />
         ))}
@@ -331,14 +331,17 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
   const xAt = (i) => padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
 
-  // Stack one area per model, bottom to top.
-  const vertices = areaVertices(data.length, padL, plotW);
+  // Stack one area per model, bottom to top, broken where there is no usage.
+  const runs = areaRuns(split.days.map(d => d.total > 0), padL, plotW);
   const stacked = split.days.map(() => 0);
   const areas = split.order.map(name => {
-    const bottom = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
+    const bottom = [...stacked];
     split.days.forEach((d, i) => { stacked[i] += d.models.find(m => m.name === name)?.share ?? 0; });
-    const top = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
-    return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
+    const path = runs.map(run => {
+      const corners = (heights) => run.map(({ index, x }) => `${x},${yAt(heights[index])}`);
+      return `M${corners(stacked).join(' L')} L${corners(bottom).toReversed().join(' L')} Z`;
+    }).join(' ');
+    return { name, path };
   });
 
   const bands = hoverBands(data.length, padL, plotW);
@@ -370,7 +373,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
         {split.days.map((d, i) => (
           <rect key={d.date} x={bands[i].x} y={padT} width={bands[i].width} height={plotH}
             fill="transparent" cursor="pointer"
-            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, label: tooltipLabel(unit, data[i]), usage: d })}
+            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, label: usageSummary(unit, data[i], `${formatTokens(d.total)} tokens`), usage: d })}
           />
         ))}
         {/* X-axis labels */}
@@ -385,7 +388,7 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>
-          <div>{tooltip.label}: {formatTokens(tooltip.usage.total)} tokens</div>
+          <div>{tooltip.label}</div>
           {tooltip.usage.models.map(m => (
             <div className="tooltip-model" key={m.name}>
               <span className="legend-dot" style={{background: m.color}}></span>
