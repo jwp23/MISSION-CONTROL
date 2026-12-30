@@ -243,7 +243,7 @@ function ModelLegend({ split }) {
         {split.otherCount > 0 && (
           <span className="legend-item">
             <span className="legend-dot" style={{background: split.colors.Other}}></span>
-            Other
+            {'Other'}
           </span>
         )}
       </div>
