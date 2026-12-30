@@ -4,13 +4,17 @@ const config = require('./config');
  * Calculate cost for a single assistant message's usage object.
  * Cache writes are split by TTL: the pricing table's cacheWrite is the
  * five-minute rate (1.25× input); one-hour writes bill at 2× base input.
+ * On tiered models a prompt over 100k tokens, cached ones included, bills the
+ * whole message at the above100k rates.
  */
 function calculateMessageCost(usage, model, timestampMs) {
   if (!usage) return 0;
-  const pricing = require('./pricing').getPricing(model, timestampMs);
+  const rates = require('./pricing').getPricing(model, timestampMs);
   const perMillion = 1_000_000;
 
   const cacheWriteTotal = usage.cache_creation_input_tokens || 0;
+  const promptTokens = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + cacheWriteTotal;
+  const pricing = promptTokens > 100_000 && rates.above100k ? rates.above100k : rates;
   const oneHourWrite = Math.min(usage.cache_creation?.ephemeral_1h_input_tokens || 0, cacheWriteTotal);
   const fiveMinuteWrite = cacheWriteTotal - oneHourWrite;
 

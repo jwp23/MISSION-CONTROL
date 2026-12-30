@@ -7,17 +7,27 @@ const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/mode
 let moduleHistory = null;
 let moduleHistoryPath = null;
 
+// `suffix` selects a LiteLLM price tier: '' is the base rate.
+function ratesFrom(v, suffix) {
+  const perMillion = (field) => (v[`${field}${suffix}`] || 0) * 1e6;
+  return {
+    input: perMillion('input_cost_per_token'),
+    output: perMillion('output_cost_per_token'),
+    cacheRead: perMillion('cache_read_input_token_cost'),
+    cacheWrite: perMillion('cache_creation_input_token_cost'),
+  };
+}
+
 function normalizeLitellm(json) {
   const out = {};
   for (const [key, v] of Object.entries(json || {})) {
     if (v?.litellm_provider !== 'anthropic' || !key.startsWith('claude')) continue;
     if (typeof v.input_cost_per_token !== 'number' || typeof v.output_cost_per_token !== 'number') continue;
-    out[key] = {
-      input: v.input_cost_per_token * 1e6,
-      output: v.output_cost_per_token * 1e6,
-      cacheRead: (v.cache_read_input_token_cost || 0) * 1e6,
-      cacheWrite: (v.cache_creation_input_token_cost || 0) * 1e6,
-    };
+    out[key] = ratesFrom(v, '');
+    if (typeof v.input_cost_per_token_above_100k_tokens === 'number'
+      && typeof v.output_cost_per_token_above_100k_tokens === 'number') {
+      out[key].above100k = ratesFrom(v, '_above_100k_tokens');
+    }
   }
   return out;
 }
@@ -62,15 +72,35 @@ function longestPrefixPricing(prices, model) {
   return best ? prices[best] : null;
 }
 
-function resolvePricing(history, model, timestampMs) {
-  const entries = history.entries;
-  if (!entries.length) return null;
-  const entry = entryEffectiveAt(entries, timestampMs);
+function ratesInForce(entries, entry, model) {
   if (entry.prices[model]) return entry.prices[model];
   // A model can be in use before the price source lists it.
   const firstListed = entries.slice(entries.indexOf(entry) + 1).find((e) => e.prices[model]);
   if (firstListed) return firstListed.prices[model];
   return longestPrefixPricing(entry.prices, model);
+}
+
+function hasSameBaseRates(a, b) {
+  return ['input', 'output', 'cacheRead', 'cacheWrite'].every((k) => a[k] === b[k]);
+}
+
+// A snapshot can lack a tier that was already being charged. A later snapshot's
+// tier applies to it only while the base rates are the same.
+function withLaterTier(entries, entry, model, rates) {
+  if (rates.above100k) return rates;
+  for (const later of entries.slice(entries.indexOf(entry) + 1)) {
+    const next = longestPrefixPricing(later.prices, model);
+    if (next?.above100k && hasSameBaseRates(rates, next)) return { ...rates, above100k: next.above100k };
+  }
+  return rates;
+}
+
+function resolvePricing(history, model, timestampMs) {
+  const entries = history.entries;
+  if (!entries.length) return null;
+  const entry = entryEffectiveAt(entries, timestampMs);
+  const rates = ratesInForce(entries, entry, model);
+  return rates && withLaterTier(entries, entry, model, rates);
 }
 
 function ensureHistory() {
