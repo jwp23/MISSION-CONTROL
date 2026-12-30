@@ -11,6 +11,11 @@ const planUsage = require('./plan-usage');
 
 const app = express();
 app.disable('x-powered-by');
+// A web page can rebind its own DNS name to 127.0.0.1; its requests still carry that name
+app.use((req, res, next) => {
+  if (['localhost', '127.0.0.1'].includes(req.hostname)) return next();
+  res.status(403).json({ error: 'Forbidden host' });
+});
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
@@ -376,7 +381,8 @@ app.get('/api/beads', async (req, res) => {
 // Start server
 const cfg = config.get();
 const port = cfg.port || 9000;
-app.listen(port, () => {
+// Loopback only: the API has no authentication
+app.listen(port, '127.0.0.1', () => {
   console.log(`CC-Mission-Control running at http://localhost:${port}`);
   const { sources: list, localMachine: machine } = sources.resolveSources();
   localMachine = machine;

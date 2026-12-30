@@ -70,6 +70,8 @@ npm start
 
 Then open [http://localhost:9000](http://localhost:9000).
 
+The server listens on `127.0.0.1` only. The API has no authentication, so it is not reachable from other machines. Requests whose `Host` header is not `localhost` or `127.0.0.1` are rejected, which blocks DNS rebinding from web pages.
+
 ## How It Works
 
 ### Project Discovery

@@ -49,6 +49,10 @@ MISSION-CONTROL/
 ```
 
 
+## Git Authority
+
+This repository opts in to the Beads **Team-maintainer** profile. On feature branches, agents may commit, push, open pull requests to `jwp23/MISSION-CONTROL`, and squash-merge them once tests and SonarCloud pass, without asking first. Never commit directly to `main`. A current "do not commit", "do not push" or "do not merge" instruction still wins.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->
 ## Beads Issue Tracker
 
