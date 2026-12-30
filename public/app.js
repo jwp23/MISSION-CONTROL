@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { labelIntervalFor } from "./chart-layout.mjs";
+import { areaVertices, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 
 // --- Utility Functions ---
@@ -333,11 +333,12 @@ function ModelChart({ data, title, onSelectRange }) {
   const yAt = (pct) => padT + plotH - (pct / 100) * plotH;
 
   // Stack one area per model, bottom to top.
+  const vertices = areaVertices(data.length, padL, plotW);
   const stacked = split.days.map(() => 0);
   const areas = split.order.map(name => {
-    const bottom = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    const bottom = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
     split.days.forEach((d, i) => { stacked[i] += d.models.find(m => m.name === name)?.share ?? 0; });
-    const top = split.days.map((_, i) => `${xAt(i)},${yAt(stacked[i])}`);
+    const top = vertices.map(({ index, x }) => `${x},${yAt(stacked[index])}`);
     return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
   });
 

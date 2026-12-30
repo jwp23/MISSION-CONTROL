@@ -18,3 +18,13 @@ test('labels thin out so that the ones shown never overlap', () => {
 test('a wider plot shows more labels', () => {
   assert.ok(layout.labelIntervalFor(199, 1600, 44) < layout.labelIntervalFor(199, 680, 44));
 });
+
+test('area vertices spread the points evenly across the plot', () => {
+  assert.deepEqual(layout.areaVertices(3, 56, 1280), [
+    { index: 0, x: 56 }, { index: 1, x: 696 }, { index: 2, x: 1336 },
+  ]);
+});
+
+test('a single point spans the plot so that its area has width', () => {
+  assert.deepEqual(layout.areaVertices(1, 56, 1280), [{ index: 0, x: 56 }, { index: 0, x: 1336 }]);
+});
