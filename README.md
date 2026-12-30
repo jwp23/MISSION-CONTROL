@@ -154,7 +154,7 @@ Global stats at a glance -- project count, session count, total estimated cost, 
 All discovered projects listed with session counts. Green indicators show which projects have active Claude Code sessions running. Click a project to filter, or "All Projects" for the aggregate view.
 
 ### Charts Panel (collapsible)
-Each chart takes a full-width row. The charts fill the free height while the session table is folded, and shrink when it is open. Drag across a chart to zoom into a period. Usage Over Time and Model Split plot a point per day for windows up to 90 days, per week (from Monday, UTC) up to a year, and per month beyond that. Periods without usage show as zero in Usage Over Time and as a gap in Model Split; dragging over weeks or months selects all of their days.
+Each chart takes a full-width row. The charts fill the free height while the session table is folded, and shrink when it is open. Drag across a chart to zoom into a period. Usage Over Time and Model Split plot a point per day for windows up to 90 days, per week (from Monday) up to a year, and per month beyond that. Periods without usage show as zero in Usage Over Time and as a gap in Model Split; dragging over weeks or months selects all of their days. Days, months and selected date ranges follow the browser's time zone.
 
 - **Usage Over Time** -- Token usage and cost over time (dual-axis line chart)
 - **Model Split** -- Percentage breakdown of token usage over time, one band and color per model. The legend names up to six models with the highest average daily share; `+N` lists every model. Hover the chart to see a point's models, largest first

@@ -46,6 +46,14 @@ describe('dailyUsage', () => {
     ]);
   });
 
+  it('dates each session by its day in the viewer time zone', () => {
+    const sessions = [
+      session('2026-12-30T00:36:00Z', { opus: tokens(1) }),
+      session('2026-12-30T02:02:00Z', { opus: tokens(2) }),
+    ];
+    assert.deepEqual(dailyUsage(sessions, 'America/Los_Angeles').map((d) => [d.date, d.tokens]), [['2026-12-29', 3]]);
+  });
+
   it('leaves out sessions without a start time', () => {
     assert.deepEqual(dailyUsage([{ ...session('2026-12-01T00:00:00Z', {}), firstTimestamp: null }]), []);
   });
@@ -199,6 +207,20 @@ describe('usagePoints', () => {
     const grouped = usagePoints([usageOn('2026-07-01', 5)], range, Date.parse('2026-07-03T09:00:00Z'));
     assert.deepEqual(starts(grouped), [['2026-07-01', 5], ['2026-07-02', 0], ['2026-07-03', 0]]);
   });
+
+  it('stops at today in the viewer time zone', () => {
+    const now = Date.parse('2026-07-03T02:00:00Z'); // evening of July 2 in Los Angeles
+    const grouped = usagePoints([usageOn('2026-07-01', 5)], NO_RANGE, now, 'America/Los_Angeles');
+    assert.deepEqual(starts(grouped), [['2026-07-01', 5], ['2026-07-02', 0]]);
+  });
+
+  for (const tz of ['America/Los_Angeles', 'Asia/Kolkata']) {
+    it(`covers exactly the selected days in ${tz}`, () => {
+      const range = parseRange({ from: '2026-07-01', to: '2026-07-04', tz });
+      const grouped = usagePoints([usageOn('2026-07-02', 5)], range, Date.parse('2027-01-01'), tz);
+      assert.deepEqual(starts(grouped), [['2026-07-01', 0], ['2026-07-02', 5], ['2026-07-03', 0], ['2026-07-04', 0]]);
+    });
+  }
 
   it('fills the weeks and months without usage', () => {
     const weeks = usagePoints([usageOn('2026-01-05', 5)], NO_RANGE, Date.parse('2026-04-15'));

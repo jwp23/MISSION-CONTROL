@@ -122,7 +122,7 @@ app.get('/api/sessions/all', async (req, res) => {
 // Per-machine totals for the current project and window; [] when single-source
 app.get('/api/machines', (req, res) => {
   try {
-    const inScope = scoped(cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to });
+    const inScope = scoped(cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
     res.json(scope.machinesSummary(inScope));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -220,8 +220,9 @@ app.get('/api/stats', async (req, res) => {
 // window, and the same usage per day as `days`
 app.get('/api/usage-stats', async (req, res) => {
   try {
-    const daily = dailyUsage(scoped(cachedSessions(), req.query));
-    res.json({ ...usagePoints(daily, timerange.parseRange(req.query)), days: daily });
+    const timeZone = timerange.toTimeZone(req.query.tz);
+    const daily = dailyUsage(scoped(cachedSessions(), req.query), timeZone);
+    res.json({ ...usagePoints(daily, timerange.parseRange(req.query), Date.now(), timeZone), days: daily });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -231,11 +232,12 @@ app.get('/api/usage-stats', async (req, res) => {
 app.get('/api/monthly-stats', async (req, res) => {
   try {
     const sessions = scoped(cachedSessions(), req.query);
+    const timeZone = timerange.toTimeZone(req.query.tz);
     const monthlyMap = {}; // 'YYYY-MM' -> { month, cost, tokens, sessions, durationMs }
 
     for (const s of sessions) {
       if (!s.firstTimestamp) continue;
-      const month = new Date(s.firstTimestamp).toISOString().slice(0, 7);
+      const month = timerange.dayOf(s.firstTimestamp, timeZone).slice(0, 7);
       if (!monthlyMap[month]) {
         monthlyMap[month] = { month, tokens: 0, cost: 0, sessions: 0, durationMs: 0 };
       }
