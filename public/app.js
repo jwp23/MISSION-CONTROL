@@ -1246,11 +1246,12 @@ function App() {
     let cancelled = false;
     setLoadingSessions(true);
 
-    const load = (url, setter, onError) =>
+    const load = (url, setter, onError) => {
       fetch(url)
         .then(r => r.json())
         .then(data => { if (!cancelled) setter(data); })
         .catch(onError || console.error);
+    };
 
     load(`/api/stats${scopeQS('?', { project: false })}`, setStats);
 
