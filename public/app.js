@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { areaVertices, labelIntervalFor } from "./chart-layout.mjs";
+import { areaVertices, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 
 // --- Utility Functions ---
@@ -175,7 +175,7 @@ function LineChart({ data, title, onSelectRange }) {
   const tokenLine = tokenPoints.join(' ');
   const costLine = costPoints.join(' ');
 
-  // Area fill paths
+  // Area fill paths; a single point has no width to fill
   const tokenArea = `M${tokenPoints[0]} ${tokenPoints.join(' L')} L${xAt(data.length - 1)},${padT + plotH} L${padL},${padT + plotH} Z`;
   const costArea = `M${costPoints[0]} ${costPoints.join(' L')} L${xAt(data.length - 1)},${padT + plotH} L${padL},${padT + plotH} Z`;
 
@@ -215,7 +215,7 @@ function LineChart({ data, title, onSelectRange }) {
           );
         })}
         {/* Token area + line */}
-        <path d={tokenArea} fill="#ff6b35" opacity="0.1" />
+        {data.length > 1 && <path d={tokenArea} fill="#ff6b35" opacity="0.1" />}
         <polyline points={tokenLine} fill="none" stroke="#ff6b35" strokeWidth="1.5" />
         {data.map((d, i) => (
           <circle key={d.date} cx={xAt(i)} cy={yTokens(d.tokens)} r="2.5" fill="#ff6b35"
@@ -226,7 +226,7 @@ function LineChart({ data, title, onSelectRange }) {
           />
         ))}
         {/* Cost area + line */}
-        <path d={costArea} fill="#4da6ff" opacity="0.08" />
+        {data.length > 1 && <path d={costArea} fill="#4da6ff" opacity="0.08" />}
         <polyline points={costLine} fill="none" stroke="#4da6ff" strokeWidth="1.5" strokeDasharray="3,2" />
         {data.map((d, i) => (
           <circle key={d.date} cx={xAt(i)} cy={yCost(d.cost)} r="2" fill="#4da6ff"
@@ -342,6 +342,7 @@ function ModelChart({ data, title, onSelectRange }) {
     return { name, path: `M${top.join(' L')} L${bottom.toReversed().join(' L')} Z` };
   });
 
+  const bands = hoverBands(data.length, padL, plotW);
   const labelInterval = labelIntervalFor(data.length, plotW, DAY_LABEL_WIDTH);
 
   return (
@@ -368,9 +369,9 @@ function ModelChart({ data, title, onSelectRange }) {
         ))}
         {/* Hover targets */}
         {split.days.map((d, i) => (
-          <rect key={d.date} x={xAt(i) - (plotW / data.length / 2)} y={padT} width={plotW / data.length} height={plotH}
+          <rect key={d.date} x={bands[i].x} y={padT} width={bands[i].width} height={plotH}
             fill="transparent" cursor="pointer"
-            onMouseEnter={(e) => setTooltip({ x: e.clientX, y: e.clientY, day: d })}
+            onMouseMove={(e) => setTooltip({ x: e.clientX, y: e.clientY, day: d })}
           />
         ))}
         {/* X-axis labels */}

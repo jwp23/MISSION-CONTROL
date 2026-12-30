@@ -28,3 +28,10 @@ test('area vertices spread the points evenly across the plot', () => {
 test('a single point spans the plot so that its area has width', () => {
   assert.deepEqual(layout.areaVertices(1, 56, 1280), [{ index: 0, x: 56 }, { index: 0, x: 1336 }]);
 });
+
+test('hovering anywhere on the plot reaches the nearest point', () => {
+  assert.deepEqual(layout.hoverBands(1, 56, 1280), [{ x: 56, width: 1280 }]);
+  assert.deepEqual(layout.hoverBands(2, 56, 1280), [{ x: 56, width: 640 }, { x: 696, width: 640 }]);
+  assert.deepEqual(layout.hoverBands(3, 56, 1280),
+    [{ x: 56, width: 320 }, { x: 376, width: 640 }, { x: 1016, width: 320 }]);
+});
