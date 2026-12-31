@@ -10,6 +10,10 @@ const pricing = require('./pricing');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
+// Prices are written to a file when first used
+before(() => pricing.init({ historyPath: path.join(tmpDir, 'pricing-history.json') }));
+after(() => pricing._resetForTesting());
+
 function writeFixture(name, lines) {
   const p = path.join(tmpDir, name);
   fs.writeFileSync(p, lines.join('\n') + '\n');
@@ -293,6 +297,19 @@ test('readTranscript: a message over several lines is one fact with its last usa
     key: 'm1:r1', model: 'claude-sonnet-5', timestamp: Date.parse('2026-01-01T00:03:00Z'), synthetic: false, toolCalls: 2,
     usage: { input: 10, output: 9, cacheRead: 20, cacheWrite: 30, cacheWrite1h: 25 }
   }]);
+});
+
+test('readTranscript: a message keeps the time of its last line with usage', async () => {
+  const p = writeFixture('late-line.jsonl', [
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', usage: { output_tokens: 7 } },
+      { requestId: 'r1', timestamp: '2026-01-01T00:01:00Z' }),
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', content: [toolUse('t1')] },
+      { requestId: 'r1', timestamp: '2026-01-01T00:02:00Z' })
+  ]);
+  const { messages: [message], lastTimestamp } = await readTranscript(p);
+  assert.strictEqual(message.timestamp, Date.parse('2026-01-01T00:01:00Z'));
+  assert.deepStrictEqual([message.usage.output, message.toolCalls], [7, 1]);
+  assert.strictEqual(lastTimestamp, Date.parse('2026-01-01T00:02:00Z'));
 });
 
 test('readTranscript: ignores a half-written last line and counts the rest', async () => {
