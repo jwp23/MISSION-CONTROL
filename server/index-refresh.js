@@ -3,9 +3,12 @@
  * Cowork metadata and prices it is made from. See "Refreshing" and "Staying
  * correct" in docs/designs/session-index.md.
  *
- * Each transaction either marks the sessions it affects or runs while
- * `derive_all` is set, so a refresh that stops at any point leaves work to
- * redo but never a session that is out of date without a mark.
+ * A refresh that stops at any point leaves work to redo, but never a session
+ * that is out of date without a sign of it. A transaction that changes files or
+ * history marks the sessions it affects or runs while `derive_all` is set.
+ * `priceFingerprint` names the prices of the stored costs, and matches none
+ * while they may be mixed. Another server can refresh the same file, at other
+ * prices, between any two transactions, so each one checks these again.
  */
 
 const crypto = require('node:crypto');
@@ -24,6 +27,8 @@ const BATCH_FILES = 200;
 const BATCH_MS = 50;
 const BATCH_MESSAGES = 10_000;
 
+const MIXED_PRICES = '';
+
 const nextTurn = () => new Promise(setImmediate);
 
 // --- Prices ---
@@ -33,46 +38,61 @@ function currentPriceFingerprint() {
   return crypto.createHash('sha256').update(prices).digest('hex');
 }
 
-/** Work out the cost of every stored message again, from its token counts. */
-async function recalculateCosts(db) {
-  const readBatch = db.prepare(`SELECT rowid AS id, model, ts, input, output, cache_read, cache_write, cache_write_1h, cost
-    FROM messages WHERE rowid > ? AND input IS NOT NULL ORDER BY rowid LIMIT ${BATCH_MESSAGES}`);
-  const setCost = db.prepare('UPDATE messages SET cost = ? WHERE rowid = ?');
-  let rows = readBatch.all(0);
-  while (rows.length > 0) {
-    transaction(db, () => {
-      for (const row of rows) {
-        const cost = priceMessage({
-          model: row.model,
-          timestamp: row.ts,
-          usage: {
-            input: row.input, output: row.output, cacheRead: row.cache_read, cacheWrite: row.cache_write,
-            cacheWrite1h: row.cache_write_1h
-          }
-        });
-        if (cost !== row.cost) setCost.run(cost, row.id);
-      }
-    });
+/**
+ * Work out the cost of every stored message again, from its token counts. Stops
+ * when the price fingerprint is no longer `inProgress`: another server has begun
+ * the same or stored costs of its own, and the next refresh will sort it out.
+ */
+async function recalculateCosts(db, inProgress) {
+  let lastId = 0;
+  while (lastId !== null) {
+    lastId = recalculateBatch(db, lastId, inProgress);
     await nextTurn();
-    rows = readBatch.all(rows.at(-1).id);
   }
 }
 
-/** Recalculate costs if prices are not those the index was priced with. Returns whether they were. */
-async function updateCosts(db) {
-  const fingerprint = currentPriceFingerprint();
-  const stored = getMeta(db, 'priceFingerprint');
-  if (stored === fingerprint) return false;
-  if (stored !== null) {
-    transaction(db, () => {
-      setMeta(db, 'derive_all', '1');
-      // Matches no prices, so an interrupted recalculation starts over
-      setMeta(db, 'priceFingerprint', '');
-    });
-    await recalculateCosts(db);
-  }
-  setMeta(db, 'priceFingerprint', fingerprint);
-  return stored !== null;
+/** Recalculate the messages that follow a rowid. Returns the last one's, or null when there is no more to do. */
+function recalculateBatch(db, afterId, inProgress) {
+  const readBatch = db.prepare(`SELECT rowid AS id, model, ts, input, output, cache_read, cache_write, cache_write_1h, cost
+    FROM messages WHERE rowid > ? AND input IS NOT NULL ORDER BY rowid LIMIT ${BATCH_MESSAGES}`);
+  const setCost = db.prepare('UPDATE messages SET cost = ? WHERE rowid = ?');
+  return transaction(db, () => {
+    if (getMeta(db, 'priceFingerprint') !== inProgress) return null;
+    const rows = readBatch.all(afterId);
+    for (const row of rows) {
+      const cost = priceMessage({
+        model: row.model,
+        timestamp: row.ts,
+        usage: {
+          input: row.input, output: row.output, cacheRead: row.cache_read, cacheWrite: row.cache_write,
+          cacheWrite1h: row.cache_write_1h
+        }
+      });
+      if (cost !== row.cost) setCost.run(cost, row.id);
+    }
+    return rows.at(-1)?.id ?? null;
+  });
+}
+
+/** Recalculate costs if the index was priced with other prices. Returns whether it was. */
+async function updateCosts(db, fingerprint) {
+  // Matches no prices, so an interrupted recalculation starts over
+  const inProgress = `recalculating ${crypto.randomUUID()}`;
+  const outdated = transaction(db, () => {
+    const stored = getMeta(db, 'priceFingerprint');
+    if (stored === fingerprint) return false;
+    setMeta(db, 'priceFingerprint', stored === null ? fingerprint : inProgress);
+    return stored !== null;
+  });
+  if (!outdated) return false;
+
+  await recalculateCosts(db, inProgress);
+  transaction(db, () => {
+    // Set last: another server may have derived sessions, and cleared it, part way
+    setMeta(db, 'derive_all', '1');
+    if (getMeta(db, 'priceFingerprint') === inProgress) setMeta(db, 'priceFingerprint', fingerprint);
+  });
+  return true;
 }
 
 // --- Transcripts ---
@@ -80,9 +100,11 @@ async function updateCosts(db) {
 /**
  * Write changes to files from the front of the queue in one transaction, up to
  * the batch limits. A change is { mainPath, write }: its session and what to do.
+ * `fingerprint` is of the prices that costs are stored with.
  */
-function writeBatch(db, changes) {
+function writeBatch(db, changes, fingerprint) {
   transaction(db, () => {
+    if (getMeta(db, 'priceFingerprint') !== fingerprint) setMeta(db, 'priceFingerprint', MIXED_PRICES);
     const marking = getMeta(db, 'derive_all') !== '1';
     const marked = new Set();
     const start = performance.now();
@@ -98,9 +120,9 @@ function writeBatch(db, changes) {
   });
 }
 
-async function writeAll(db, changes) {
+async function writeAll(db, changes, fingerprint) {
   while (changes.length > 0) {
-    writeBatch(db, changes);
+    writeBatch(db, changes, fingerprint);
     await nextTurn();
   }
 }
@@ -159,9 +181,9 @@ function findChanges(db, listings) {
 }
 
 /** Bring files and messages up to date with the transcripts. Returns how many were read and removed. */
-async function updateFiles(db, listings, parseOptions) {
+async function updateFiles(db, listings, { fingerprint, parseOptions }) {
   const { toRead, changes, removed } = findChanges(db, listings);
-  await writeAll(db, changes);
+  await writeAll(db, changes, fingerprint);
 
   let lastWrite = performance.now();
   await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, crashed }) => {
@@ -171,11 +193,11 @@ async function updateFiles(db, listings, parseOptions) {
     const listing = toRead.get(filePath);
     changes.push({ mainPath: listing.parentPath ?? filePath, write: () => storeReadable(db, listing, facts) });
     if (changes.length >= BATCH_FILES || performance.now() - lastWrite >= BATCH_MS) {
-      writeBatch(db, changes);
+      writeBatch(db, changes, fingerprint);
       lastWrite = performance.now();
     }
   }, parseOptions);
-  await writeAll(db, changes);
+  await writeAll(db, changes, fingerprint);
   return { parsed: toRead.size, removed };
 }
 
@@ -206,33 +228,36 @@ function replaceHistory(db, machine, entries) {
   db.prepare('DELETE FROM history WHERE machine IS ?').run(machine);
   const insert = db.prepare('INSERT INTO history (session_id, machine, display, ts, project) VALUES (?, ?, ?, ?, ?)');
   for (const [sessionId, { timestamp, project }] of Object.entries(entries)) {
-    const ts = Number.isFinite(timestamp) ? timestamp : null;
+    const ts = Number.isSafeInteger(timestamp) ? timestamp : null;
     insert.run(sessionId, machine, after.get(sessionId), ts, textOrEmpty(project));
   }
 }
 
+/** The version of history.jsonl that each machine's rows come from. */
+const readHistoryVersions = (db) => new Map(JSON.parse(getMeta(db, 'historyVersions') ?? '[]'));
+
 /** Re-read each history.jsonl that is not the version last read, and forget those of machines that are gone. */
 async function updateHistory(db, sources) {
-  const versions = new Map(JSON.parse(getMeta(db, 'historyVersions') ?? '[]'));
-  const replace = (machine, entries) => transaction(db, () => {
+  const versions = readHistoryVersions(db);
+  const replace = (machine, version, entries) => transaction(db, () => {
     replaceHistory(db, machine, entries);
-    setMeta(db, 'historyVersions', JSON.stringify(Array.from(versions)));
+    // Read again, since another server may have replaced the rows of other machines
+    const current = readHistoryVersions(db);
+    if (version === null) current.delete(machine);
+    else current.set(machine, version);
+    setMeta(db, 'historyVersions', JSON.stringify(Array.from(current)));
   });
 
   const present = sources.filter((source) => source.kind !== 'cowork');
-  for (const machine of Array.from(versions.keys())) {
-    if (present.some((source) => source.machine === machine)) continue;
-    versions.delete(machine);
-    replace(machine, {});
+  for (const machine of versions.keys()) {
+    if (!present.some((source) => source.machine === machine)) replace(machine, null, {});
   }
   for (const { machine, projectsDir } of present) {
     const historyPath = path.join(path.dirname(projectsDir), 'history.jsonl');
     const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
     const version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
     if (versions.get(machine) === version) continue;
-    const entries = await readHistory(historyPath);
-    versions.set(machine, version);
-    replace(machine, entries);
+    replace(machine, version, await readHistory(historyPath));
   }
 }
 
@@ -248,8 +273,9 @@ async function updateHistory(db, sources) {
 async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {} }) {
   const built = getMeta(db, 'built') === '1';
   if (!built) setMeta(db, 'derive_all', '1');
-  const repriced = await updateCosts(db);
-  const { parsed, removed } = await updateFiles(db, scanner.listTranscripts(sources), parseOptions);
+  const fingerprint = currentPriceFingerprint();
+  const repriced = await updateCosts(db, fingerprint);
+  const { parsed, removed } = await updateFiles(db, scanner.listTranscripts(sources), { fingerprint, parseOptions });
   // Adding this index last takes about 0.9 s off a first build of 27,500 files
   if (!built) db.exec('CREATE INDEX IF NOT EXISTS messages_key ON messages (key)');
   await updateHistory(db, sources);

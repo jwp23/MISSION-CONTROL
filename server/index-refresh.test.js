@@ -5,7 +5,8 @@ const path = require('node:path');
 
 const config = require('./config');
 const pricing = require('./pricing');
-const { openIndex, getMeta } = require('./session-index');
+const { openIndex, getMeta, setMeta } = require('./session-index');
+const { deriveSessions } = require('./index-derive');
 const { refreshIndex } = require('./index-refresh');
 const {
   SONNET, OPUS, HAIKU, LOCAL, user, reply, beside, createTree, removeTree, machineDir, mainPath, subagentPath,
@@ -271,11 +272,14 @@ describe('history text', () => {
     assert.match(logged()[0], /history\.jsonl.*EACCES/);
   });
 
-  it('that is not text is ignored', async () => {
+  it('that is not text is ignored, as is a time too large to store', async () => {
     const a = session('a', [user('a', 0, 'Short goal')]);
-    writeHistory([['a', { not: 'text' }]]);
+    write(path.join(machineDir(LOCAL), 'history.jsonl'), [{ sessionId: 'a', display: { not: 'text' }, timestamp: 1e17 }]);
 
-    assert.deepEqual(summaries(await builtIndex(), [a]), ['Short goal']);
+    const index = await builtIndex();
+
+    assert.deepEqual(summaries(index, [a]), ['Short goal']);
+    assert.equal(index.db.prepare('SELECT ts FROM history').get().ts, null);
   });
 });
 
@@ -319,6 +323,154 @@ describe('prices', () => {
 
     assert.equal((await refresh(index)).repriced, true);
     await assertLikeNewBuild(index);
+  });
+});
+
+describe('two servers with different prices sharing an index file', () => {
+  /** refreshIndex and pricing from a second copy of the server's modules, still at the first prices. */
+  function serverWithOldPrices() {
+    const own = Object.keys(require.cache).filter((file) => path.dirname(file) === __dirname);
+    const kept = own.map((file) => [file, require.cache[file]]);
+    for (const file of own) delete require.cache[file];
+    const copy = { ...require('./index-refresh'), pricing: require('./pricing') };
+    copy.pricing.init({ historyPath: beside('pricing-history.json') });
+    for (const file of Object.keys(require.cache)) if (path.dirname(file) === __dirname) delete require.cache[file];
+    for (const [file, module] of kept) require.cache[file] = module;
+    return copy;
+  }
+
+  const raisePrice = () => pricing.getHistory().entries.push({
+    effectiveFrom: '2026-01-01', prices: { [SONNET]: { input: 0, output: 1_000_000, cacheRead: 0, cacheWrite: 0 } }
+  });
+  let mine, theirs, files;
+
+  beforeEach(async () => {
+    files = Array.from({ length: 25 }, (_, i) => session(`s${i}`, [user(`s${i}`, 0), reply(`m${i}`, 1)]));
+    [mine, theirs] = [openAt(beside('index.db')), openAt(beside('index.db'))];
+    await refresh(mine);
+  });
+
+  /** A session with more messages than one batch recalculates, so the other server gets a turn part way. */
+  const writeLongSession = () =>
+    session('long', [user('long', 0), ...Array.from({ length: 10_050 }, (_, i) => reply(`long${i}`, 1, { output: 1 }))]);
+
+  it('derives sessions at the new prices when the other derived some during the recalculation', async () => {
+    const long = writeLongSession();
+    await refresh(mine);
+    raisePrice();
+
+    const job = refresh(mine);
+    deriveSessions(theirs.db, { localMachine: LOCAL });
+    assert.notEqual(rowOf(mine, long).cost, 10_050);
+    await job;
+
+    assert.equal(rowOf(mine, long).cost, 10_050);
+    await assertLikeNewBuild(mine);
+  });
+
+  it('stops recalculating when the other has started to', async () => {
+    writeLongSession();
+    await refresh(mine);
+    raisePrice();
+    const costOfLast = () => mine.db.prepare('SELECT cost FROM messages ORDER BY rowid DESC LIMIT 1').get().cost;
+    const before = costOfLast();
+
+    const job = refresh(mine);
+    setMeta(theirs.db, 'priceFingerprint', 'of the other server');
+    await job;
+
+    // The rest would otherwise be at one server's prices and named as the other's
+    assert.equal(costOfLast(), before);
+    assert.equal(getMeta(theirs.db, 'priceFingerprint'), 'of the other server');
+    await refresh(mine);
+    await assertLikeNewBuild(mine);
+  });
+
+  it('corrects files the other stored at old prices after the recalculation', async () => {
+    const old = serverWithOldPrices();
+    const gate = beside('gate');
+    const workerScript = beside('gated-worker.js');
+    fs.writeFileSync(workerScript, `
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      while (!require('node:fs').existsSync(${JSON.stringify(gate)})) Atomics.wait(pause, 0, 0, 5);
+      require(${JSON.stringify(path.join(__dirname, 'parse-worker.js'))});
+    `);
+    for (const [i, file] of files.entries()) appendLine(file, reply(`n${i}`, 2));
+    const options = { sources: sourcesOnDisk(), localMachine: LOCAL };
+
+    const slow = old.refreshIndex(theirs, { ...options, parseOptions: { workers: 1, workerScript } });
+    raisePrice();
+    await refresh(mine);
+    fs.writeFileSync(gate, '');
+    await slow;
+
+    assert.equal((await refresh(mine)).repriced, true);
+    assert.equal(rowOf(mine, files[0]).cost, 200);
+    await assertLikeNewBuild(mine);
+  });
+
+  it('ends at one set of prices when both recalculate at once', async () => {
+    const old = serverWithOldPrices();
+    old.pricing.getHistory().entries.pop();
+    old.pricing.getHistory().entries.push({ effectiveFrom: '2026-01-01', prices: { [SONNET]: { input: 0, output: 5, cacheRead: 0, cacheWrite: 0 } } });
+    raisePrice();
+
+    await Promise.all([refresh(mine), old.refreshIndex(theirs, { sources: sourcesOnDisk(), localMachine: LOCAL })]);
+    await refresh(mine);
+
+    await assertLikeNewBuild(mine);
+  });
+});
+
+describe('transcripts with malformed values', () => {
+  const malformed = {
+    'text that is not a number': 'x', 'an object': { a: 1 }, 'a number too large to store': 1e17, 'a number beyond any': '1e999'
+  };
+
+  for (const [name, value] of Object.entries(malformed)) {
+    it(`count ${name} as 0, and keep the rest`, async () => {
+      const usage = { input_tokens: value, cache_creation_input_tokens: value, cache_creation: { ephemeral_1h_input_tokens: value } };
+      const a = session('a', [
+        user('a', 0), reply('m1', 1, { output: value, usage: { ...usage, cache_read_input_tokens: value } }), reply('m2', 2, { output: 7 }),
+        { type: 'system', subtype: 'turn_duration', durationMs: value }, { type: 'system', subtype: 'turn_duration', durationMs: 4000 }
+      ]);
+      const b = session('b', [user('b', 0), reply('m3', 1)]);
+
+      const index = await builtIndex();
+
+      const { input, output, cache_read: cacheRead, cache_write: cacheWrite, cost, duration_ms: duration, turn_count: turns } = rowOf(index, a);
+      assert.deepEqual([input, output, cacheRead, cacheWrite, duration, turns], [10, 7, 1000, 0, 4000, 2]);
+      assert.ok(cost > 0);
+      assert.equal(rowOf(index, b).output, 100);
+      assert.deepEqual(logged(), []);
+    });
+  }
+
+  it('keep a model whose name holds half a character', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    const a = session('a', [user('a', 0), reply('m1', 1, { model: 'claude-\ud83d' })]);
+    subagent(a, 'agent-1', [user('a', 1), reply('m2', 2, { model: 'claude-\ud83d' })]);
+
+    assert.equal(rowOf(await builtIndex(), a).primary_model, 'claude-\ufffd');
+    assert.equal(warn.mock.callCount(), 2);
+    for (const call of warn.mock.calls) assert.match(call.arguments[0], /no rate for model "claude-\ufffd"/);
+  });
+
+  it('count a model that is not text as unknown', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    const a = session('a', [user('a', 0), reply('m1', 1, { model: { not: 'text' } })]);
+
+    const row = rowOf(await builtIndex(), a);
+
+    assert.deepEqual([row.primary_model, row.output], ['unknown', 100]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /no rate for model "unknown"/);
+  });
+
+  it('count digits in quotes as the number', async () => {
+    const a = session('a', [user('a', 0), reply('m1', 1, { output: '7' }), reply('m2', 1, { output: 1 })]);
+
+    assert.equal(rowOf(await builtIndex(), a).output, 8);
   });
 });
 

@@ -88,16 +88,28 @@ function collectUserMessage(entry, userMessages) {
   if (text.length > 5 && !isNoiseText(text)) userMessages.push(text);
 }
 
+// Far beyond any real count, and small enough that totals stay exact integers
+const MAX_COUNT = 1e12;
+
+/**
+ * A number of tokens or milliseconds from a transcript; 0 if it is not a
+ * usable one, so that a malformed value cannot spoil the totals it is added to
+ */
+function toCount(value) {
+  const count = Number(value ?? 0);
+  return Math.abs(count) <= MAX_COUNT ? count : 0;
+}
+
 /**
  * Token counts of one message's usage object
  */
 function tokenCounts(u) {
   return {
-    input: u.input_tokens || 0,
-    output: u.output_tokens || 0,
-    cacheRead: u.cache_read_input_tokens || 0,
-    cacheWrite: u.cache_creation_input_tokens || 0,
-    cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens || 0
+    input: toCount(u.input_tokens),
+    output: toCount(u.output_tokens),
+    cacheRead: toCount(u.cache_read_input_tokens),
+    cacheWrite: toCount(u.cache_creation_input_tokens),
+    cacheWrite1h: toCount(u.cache_creation?.ephemeral_1h_input_tokens)
   };
 }
 
@@ -141,7 +153,8 @@ function trackToolCall(block, message, session) {
  */
 function processAssistantEntry(entry, session) {
   const msg = entry.message;
-  const model = msg.model || 'unknown';
+  // The index replaces half a character, so do it here for every use of the name
+  const model = (typeof msg.model === 'string' && msg.model.toWellFormed()) || 'unknown';
   const key = msg.id ? `${msg.id}:${entry.requestId}` : null;
   // A message without an id cannot repeat another, so it gets a slot of its own
   const slot = key ?? Symbol('message');
@@ -191,8 +204,8 @@ function processEntry(entry, session) {
   }
 
   // Track turn durations from system messages
-  if (entry.type === 'system' && entry.subtype === 'turn_duration' && entry.durationMs) {
-    session.durationMs += entry.durationMs;
+  if (entry.type === 'system' && entry.subtype === 'turn_duration') {
+    session.durationMs += toCount(entry.durationMs);
   }
 }
 
