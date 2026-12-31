@@ -55,18 +55,36 @@ async function scratchServer() {
   const port = await freePort();
   fs.writeFileSync(path.join(root, 'config.json'),
     JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+  // Preloaded into the server, so its price refresh stays off the network
+  fs.writeFileSync(path.join(root, 'no-network.js'),
+    "global.fetch = async () => { throw new Error('no network in tests'); };\n");
   return { root, port };
 }
 
 /** Runs the real entry point of a scratch copy; resolves once it is listening. */
 async function startServer(root, { env = {}, stderr = 'inherit' } = {}) {
-  const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
+  const server = spawn(process.execPath, ['--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')], {
     env: { ...process.env, HOME: root, ...env },
     stdio: ['ignore', 'pipe', stderr]
   });
+  // Listening, and the price refresh has reported that it got no network
+  const expected = [/running at/, /^pricing: using last known prices \(no network in tests\)$/m];
+  let output = '';
   await new Promise((resolve, reject) => {
-    server.stdout.on('data', (chunk) => { if (chunk.includes('running at')) resolve(); });
-    server.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
+    const deadline = setTimeout(() => {
+      server.kill();
+      reject(new Error(`server did not start as expected: ${output}`));
+    }, 5000);
+    server.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (!expected.every((line) => line.test(output))) return;
+      clearTimeout(deadline);
+      resolve();
+    });
+    server.on('exit', (code) => {
+      clearTimeout(deadline);
+      reject(new Error(`server exited with ${code}`));
+    });
   });
   return server;
 }
