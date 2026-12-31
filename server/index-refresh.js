@@ -19,6 +19,7 @@ const pricing = require('./pricing');
 const scanner = require('./scanner');
 const { parseFiles } = require('./parse-pool');
 const { buildHistoryIndex, priceMessage } = require('./parser');
+const { trackUnreadable } = require('./unreadable-paths');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
 const { getMeta, setMeta, transaction, savepoint, isDataError, withFewCheckpoints } = require('./session-index');
 
@@ -158,8 +159,11 @@ function setSourceDetails(db, id, listing) {
     .run(...sourceDetails(listing), id);
 }
 
-/** Compare the listing with the stored files: the changes that need no reading, and the files to read. */
-function findChanges(db, listings) {
+/**
+ * Compare the listing with the stored files: the changes that need no reading,
+ * and the files to read. A stored file that `unreadable` hides is left as it is.
+ */
+function findChanges(db, listings, unreadable) {
   const stored = new Map(db.prepare(`SELECT id, path, main_path, machine, kind, encoded_path, cowork_title, cowork_folder,
     mtime_ms, size FROM files`).all().map((file) => [file.path, file]));
   const toRead = new Map();
@@ -174,20 +178,21 @@ function findChanges(db, listings) {
       changes.push({ mainPath: file.main_path, write: () => setSourceDetails(db, file.id, listing) });
     }
   }
-  for (const { id, main_path: mainPath } of stored.values()) {
+  const gone = Array.from(stored.values()).filter((file) => !unreadable.hides(file.path));
+  for (const { id, main_path: mainPath } of gone) {
     changes.push({ mainPath, write: () => deleteFile(db, id) });
   }
-  return { toRead, changes, removed: stored.size };
+  return { toRead, changes, removed: gone.length };
 }
 
 /** Bring files and messages up to date with the transcripts. Returns how many were read and removed. */
-async function updateFiles(db, listings, { fingerprint, parseOptions }) {
-  const { toRead, changes, removed } = findChanges(db, listings);
+async function updateFiles(db, listings, { fingerprint, parseOptions, unreadable }) {
+  const { toRead, changes, removed } = findChanges(db, listings, unreadable);
   await writeAll(db, changes, fingerprint);
 
   let lastWrite = performance.now();
-  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed }) => {
-    if (error !== undefined) logUnreadable(filePath, error);
+  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed, code }) => {
+    if (error !== undefined && !unreadable.note(filePath, { code, message: error })) logUnreadable(filePath, error);
     // What the file holds may be fine, so it stays out of date and is read again next time
     if (unread || crashed) return;
     const listing = toRead.get(filePath);
@@ -231,8 +236,9 @@ const readHistoryVersions = (db) => new Map(JSON.parse(getMeta(db, 'historyVersi
  * Re-read each history.jsonl that is not the version last read, and forget those
  * of machines that are gone. One that cannot be read is logged, and leaves the
  * rows and version of its machine as they are, so the next refresh tries again.
+ * One that may not be read is noted in `unreadable`, even if it did not change.
  */
-async function updateHistory(db, sources) {
+async function updateHistory(db, sources, unreadable) {
   const versions = readHistoryVersions(db);
   const replace = (machine, version, entries) => transaction(db, () => {
     replaceHistory(db, machine, entries);
@@ -244,19 +250,22 @@ async function updateHistory(db, sources) {
   });
 
   const present = sources.filter((source) => source.kind !== 'cowork');
-  for (const machine of versions.keys()) {
-    if (!present.some((source) => source.machine === machine)) replace(machine, null, {});
+  for (const [machine, version] of versions) {
+    const [historyPath] = JSON.parse(version);
+    if (present.some((source) => source.machine === machine) || unreadable.hides(historyPath)) continue;
+    replace(machine, null, {});
   }
   for (const { machine, projectsDir } of present) {
     const historyPath = path.join(path.dirname(projectsDir), 'history.jsonl');
     let version, entries;
     try {
       const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
+      if (stat) fs.accessSync(historyPath, fs.constants.R_OK);
       version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
       if (versions.get(machine) === version) continue;
       entries = stat ? await buildHistoryIndex(historyPath) : {};
     } catch (err) {
-      console.error(`Error reading ${historyPath}: ${err.message}`);
+      if (!unreadable.note(historyPath, err)) console.error(`Error reading ${historyPath}: ${err.message}`);
       continue;
     }
     replace(machine, version, entries);
@@ -265,14 +274,15 @@ async function updateHistory(db, sources) {
 
 // --- The refresh ---
 
-async function runRefresh(db, { built, sources, localMachine, parseOptions }) {
+async function runRefresh(db, { built, sources, localMachine, parseOptions, unreadable }) {
   if (!built) setMeta(db, 'derive_all', '1');
   const fingerprint = currentPriceFingerprint();
   const repriced = await updateCosts(db, fingerprint);
-  const { parsed, removed } = await updateFiles(db, scanner.listTranscripts(sources), { fingerprint, parseOptions });
+  const listings = scanner.listTranscripts(sources, unreadable);
+  const { parsed, removed } = await updateFiles(db, listings, { fingerprint, parseOptions, unreadable });
   // Adding this index last takes about 0.9 s off a first build of 27,500 files
   if (!built) db.exec('CREATE INDEX IF NOT EXISTS messages_key ON messages (key)');
-  await updateHistory(db, sources);
+  await updateHistory(db, sources, unreadable);
   const rebuilt = deriveSessions(db, { localMachine });
   if (!built) setMeta(db, 'built', '1');
   return { parsed, removed, repriced, rebuilt };
@@ -283,11 +293,12 @@ async function runRefresh(db, { built, sources, localMachine, parseOptions }) {
  * them. Sessions keep their previous rows until the last step replaces them in
  * one transaction. Only one refresh may run at a time in a process.
  * `parsed` counts the transcripts read, and `rebuilt` says that every session
- * was derived again. parseOptions are those of parseFiles.
+ * was derived again. parseOptions are those of parseFiles. The paths that may not
+ * be read are noted in `unreadable`; what the index holds of them stays.
  */
-async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {} }) {
+async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {}, unreadable = trackUnreadable() }) {
   const built = getMeta(db, 'built') === '1';
-  const run = () => runRefresh(db, { built, sources, localMachine, parseOptions });
+  const run = () => runRefresh(db, { built, sources, localMachine, parseOptions, unreadable });
   return built ? run() : withFewCheckpoints(db, run);
 }
 

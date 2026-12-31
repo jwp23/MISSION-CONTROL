@@ -1,10 +1,11 @@
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const { resolveSources } = require('./sources');
+const { trackUnreadable } = require('./unreadable-paths');
 
 let homeDir, claudeDir, configPath, warnings, log;
 
@@ -118,5 +119,68 @@ describe('cowork source', () => {
 
   it('adds nothing when the Cowork directory does not exist', () => {
     assert.deepEqual(resolveSources(opts()), localOnly());
+  });
+});
+
+describe('sources without permission to read', () => {
+  let mirror, coworkDir, unreadable, unlock;
+
+  const desk = () => ({ machine: 'desk', projectsDir: path.join(mirror, 'desk', 'claude-code', 'projects') });
+  const laptop = () => ({ machine: 'laptop', projectsDir: path.join(mirror, 'laptop', 'claude-code', 'projects') });
+  const cowork = (machine) => ({ kind: 'cowork', machine, projectsDir: coworkDir });
+
+  beforeEach(() => {
+    mirror = makeMirror(['desk', 'laptop']);
+    writeConfig(`machine = 'desk'\nmirror = '${mirror}'\n`);
+    coworkDir = path.join(homeDir, 'Claude', 'cowork');
+    fs.mkdirSync(coworkDir, { recursive: true });
+    mock.method(console, 'error', () => {});
+    unreadable = trackUnreadable();
+    unlock = [];
+  });
+
+  afterEach(() => {
+    mock.restoreAll();
+    for (const undo of unlock) undo();
+  });
+
+  /** Lock a path and resolve the sources. */
+  function resolveWithout(locked, mode = 0) {
+    const { mode: usual } = fs.statSync(locked);
+    fs.chmodSync(locked, mode);
+    unlock.push(() => fs.chmodSync(locked, usual));
+    const resolved = resolveSources({ ...opts(), coworkDir, unreadable });
+    assert.deepEqual(unreadable.paths(), [locked]);
+    assert.deepEqual(warnings, []);
+    assert.equal(console.error.mock.callCount(), 1);
+    return resolved;
+  }
+
+  it('keep a machine whose folder may not be entered', () => {
+    assert.deepEqual(resolveWithout(path.join(mirror, 'laptop')),
+      { sources: [desk(), laptop(), cowork('desk')], localMachine: 'desk' });
+  });
+
+  it('keep every machine when the mirror can be listed and not entered', () => {
+    assert.deepEqual(resolveWithout(mirror, 0o600), { sources: [desk(), laptop(), cowork('desk')], localMachine: 'desk' });
+  });
+
+  // The local folder holds the sessions of one machine, under another name than the mirror gives it
+  it('do not fall back to the local folder when the mirror may not be read', () => {
+    assert.deepEqual(resolveWithout(mirror), { sources: [cowork('desk')], localMachine: 'desk' });
+    assert.equal(unreadable.hides(laptop().projectsDir), true);
+  });
+
+  for (const [what, find] of [['config', () => configPath], ['folder of the config', () => path.dirname(configPath)]]) {
+    it(`do not fall back to the local folder when the ${what} may not be read`, () => {
+      assert.deepEqual(resolveWithout(find()), { sources: [cowork(null)], localMachine: null });
+      // Only the config says where the mirror is
+      assert.equal(unreadable.hides(laptop().projectsDir), true);
+    });
+  }
+
+  it('keep the Cowork folder when it may not be looked at', () => {
+    assert.deepEqual(resolveWithout(path.dirname(coworkDir)),
+      { sources: [desk(), laptop(), cowork('desk')], localMachine: 'desk' });
   });
 });

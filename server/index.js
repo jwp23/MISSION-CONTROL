@@ -34,6 +34,7 @@ pricing.startAutoRefresh();
 const sources = require('./sources');
 const { openIndex, getMeta } = require('./session-index');
 const { refreshIndex } = require('./index-refresh');
+const { trackUnreadable } = require('./unreadable-paths');
 const queries = require('./index-queries');
 
 const index = openIndex();
@@ -42,12 +43,20 @@ const index = openIndex();
 // Its copy of a session is the one that counts when several machines hold it.
 let localMachine = null;
 
+// Paths that the last refresh lacked the permission to read
+let unreadablePaths = [];
+
 /** Bring the index up to date with every source. */
 async function readSources() {
   await firstRefresh; // new prices mean recalculating every cost, so wait for them
-  const resolved = sources.resolveSources();
-  localMachine = resolved.localMachine;
-  await refreshIndex(index, resolved);
+  const unreadable = trackUnreadable();
+  try {
+    const resolved = sources.resolveSources({ unreadable });
+    localMachine = resolved.localMachine;
+    await refreshIndex(index, { ...resolved, unreadable });
+  } finally {
+    unreadablePaths = unreadable.paths();
+  }
 }
 
 // Every refresh goes through here, so only one runs at a time and each failure is logged once
@@ -117,6 +126,11 @@ app.get('/api/duplicates', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// Paths the last refresh was not allowed to read, so their sessions may be missing or out of date; [] when healthy
+app.get('/api/unreadable', (req, res) => {
+  res.json(unreadablePaths);
 });
 
 // Get detailed metrics for a single session

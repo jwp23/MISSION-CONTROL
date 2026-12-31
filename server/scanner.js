@@ -2,50 +2,55 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { resolveWithin } = require('./paths');
+const { trackUnreadable } = require('./unreadable-paths');
 
 // What a path gives that can never lead to a transcript, such as a link to itself
 const DEAD_END_CODES = new Set(['ELOOP', 'ENAMETOOLONG', 'ENOTDIR']);
 
 /**
- * Look at a path with `read`. A dead end is logged and gives `fallback`. Any
- * other error is thrown: the transcripts there may exist, and leaving them out
- * would have the index forget them.
+ * Look at a path with `read`. One that is not there gives `fallback`, as do a
+ * dead end, which is logged, and one that may not be read, which is noted in
+ * `unreadable`. Any other error is thrown: the transcripts there may exist, and
+ * leaving them out would have the index forget them.
  */
-function skipDeadEnd(filePath, read, fallback) {
+function look(filePath, unreadable, read, fallback) {
   try {
     return read(filePath);
   } catch (err) {
+    if (err.code === 'ENOENT' || unreadable.note(filePath, err)) return fallback;
     if (!DEAD_END_CODES.has(err.code)) throw err;
     console.error(`Skipping ${filePath}: ${err.message}`);
     return fallback;
   }
 }
 
-/** The names in a folder. */
-const listFolder = (dir) => skipDeadEnd(dir, (d) => fs.readdirSync(d), []);
+/** The names in a folder, or with `withFileTypes` its entries. */
+const listFolder = (dir, unreadable, options) => look(dir, unreadable, (d) => fs.readdirSync(d, options), []);
 
 /** The metadata of a file, if there is one: it can be deleted once its folder is read, or be a link to nothing. */
-const examine = (filePath) => skipDeadEnd(filePath, (f) => fs.statSync(f, { throwIfNoEntry: false }));
+const examine = (filePath, unreadable) =>
+  look(filePath, unreadable, (f) => fs.statSync(f, { throwIfNoEntry: false }));
 
 /**
  * List session JSONL files for a project.
  * Discovers both top-level session files and subagent files in
  * {uuid}/subagents/*.jsonl, linking subagents to their parent session.
  */
-function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().claudeDir, 'projects')) {
+function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().claudeDir, 'projects'),
+  unreadable = trackUnreadable()) {
   // sessionsDir may be built from a user-supplied encoded path;
   // contain it within the source's projects dir
   const safeDir = resolveWithin(projectsDir, sessionsDir);
-  if (!safeDir || !fs.existsSync(safeDir)) return [];
+  if (!safeDir) return [];
 
-  const entries = listFolder(safeDir);
+  const entries = listFolder(safeDir, unreadable);
   const names = new Set(entries);
   const sessions = [];
 
   for (const entry of entries) {
     if (!entry.endsWith('.jsonl')) continue;
     const filePath = path.join(safeDir, entry);
-    const stat = examine(filePath);
+    const stat = examine(filePath, unreadable);
     // Skip tiny files (< 100 bytes)
     if (!stat || stat.size < 100) continue;
 
@@ -59,7 +64,7 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
         mtimeMs: stat.mtimeMs
       },
       // The listing already says which sessions have a folder, without looking on disk for each
-      ...(names.has(sessionId) ? listSubagentFiles(safeDir, sessionId) : [])
+      ...(names.has(sessionId) ? listSubagentFiles(safeDir, sessionId, unreadable) : [])
     );
   }
 
@@ -70,15 +75,13 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
 /**
  * List a session's subagent JSONL files from {sessionsDir}/{sessionId}/subagents/.
  */
-function listSubagentFiles(sessionsDir, sessionId) {
+function listSubagentFiles(sessionsDir, sessionId, unreadable) {
   const subagentsDir = path.join(sessionsDir, sessionId, 'subagents');
-  if (!fs.existsSync(subagentsDir)) return [];
-
   const subagents = [];
-  for (const subEntry of listFolder(subagentsDir)) {
+  for (const subEntry of listFolder(subagentsDir, unreadable)) {
     if (!subEntry.endsWith('.jsonl')) continue;
     const subPath = path.join(subagentsDir, subEntry);
-    const subStat = examine(subPath);
+    const subStat = examine(subPath, unreadable);
     if (!subStat || subStat.size < 100) continue;
 
     subagents.push({
@@ -128,10 +131,9 @@ function getActiveSessions() {
  * also have the session's metadata. Any other source can name the `folders` to
  * list, which are all of them otherwise.
  */
-function listProjects(source) {
-  if (source.kind === 'cowork') return listCoworkProjects(source);
-  if (!fs.existsSync(source.projectsDir)) return [];
-  return subdirectories(source.projectsDir).map(sessionsDir => ({
+function listProjects(source, unreadable) {
+  if (source.kind === 'cowork') return listCoworkProjects(source, unreadable);
+  return subdirectories(source.projectsDir, unreadable).map(sessionsDir => ({
     machine: source.machine,
     projectsDir: source.projectsDir,
     encodedPath: path.basename(sessionsDir),
@@ -145,12 +147,12 @@ function listProjects(source) {
  * holding the title and attached folders. <id> is the first eight characters
  * of that file's sessionId after the local_ prefix.
  */
-function listCoworkProjects(source) {
+function listCoworkProjects(source, unreadable) {
   const projects = [];
-  for (const orgDir of coworkOrgDirs(source.projectsDir)) {
-    for (const entry of fs.readdirSync(orgDir, { withFileTypes: true })) {
+  for (const orgDir of coworkOrgDirs(source.projectsDir, unreadable)) {
+    for (const entry of listFolder(orgDir, unreadable, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.startsWith('local_') || !entry.name.endsWith('.json')) continue;
-      const meta = readCoworkMeta(path.join(orgDir, entry.name));
+      const meta = readCoworkMeta(path.join(orgDir, entry.name), unreadable);
       if (!meta) continue;
       const id = meta.sessionId.slice('local_'.length, 'local_'.length + 8);
       projects.push({
@@ -168,10 +170,11 @@ function listCoworkProjects(source) {
 /**
  * Every transcript of the sources, from file metadata alone. Fields are those
  * the session index stores; parentPath is the main transcript of a subagent's.
+ * Those out of reach for lack of permission are left out, and noted in `unreadable`.
  */
-function listTranscripts(sources) {
-  return sources.flatMap(source => listProjects(source).flatMap(project =>
-    listSessionFiles(project.sessionsDir, project.projectsDir).map(file => ({
+function listTranscripts(sources, unreadable = trackUnreadable()) {
+  return sources.flatMap(source => listProjects(source, unreadable).flatMap(project =>
+    listSessionFiles(project.sessionsDir, project.projectsDir, unreadable).map(file => ({
       path: file.filePath,
       // {project}/{id}/subagents/{agent}.jsonl belongs to {project}/{id}.jsonl
       parentPath: file.parentSessionId ? `${path.dirname(path.dirname(file.filePath))}.jsonl` : null,
@@ -184,13 +187,12 @@ function listTranscripts(sources) {
     }))));
 }
 
-function coworkOrgDirs(root) {
-  if (!fs.existsSync(root)) return [];
-  return subdirectories(root).flatMap(subdirectories);
+function coworkOrgDirs(root, unreadable) {
+  return subdirectories(root, unreadable).flatMap(accountDir => subdirectories(accountDir, unreadable));
 }
 
-function subdirectories(dir) {
-  return fs.readdirSync(dir, { withFileTypes: true })
+function subdirectories(dir, unreadable) {
+  return listFolder(dir, unreadable, { withFileTypes: true })
     .filter(e => e.isDirectory())
     .map(e => path.join(dir, e.name));
 }
@@ -198,7 +200,7 @@ function subdirectories(dir) {
 /**
  * A session's Cowork metadata, or null (logged once) when the file is unusable.
  */
-function readCoworkMeta(filePath) {
+function readCoworkMeta(filePath, unreadable) {
   try {
     const meta = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     if (typeof meta.sessionId !== 'string' || !meta.sessionId.startsWith('local_')) {
@@ -206,6 +208,8 @@ function readCoworkMeta(filePath) {
     }
     return meta;
   } catch (err) {
+    // Which of the folders beside it is the session's is known only from the file
+    if (unreadable.note(filePath, err, path.dirname(filePath))) return null;
     console.error(`Skipping Cowork session ${filePath}: ${err.message}`);
     return null;
   }
