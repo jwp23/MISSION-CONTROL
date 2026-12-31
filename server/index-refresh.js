@@ -128,6 +128,9 @@ async function writeAll(db, changes, fingerprint) {
   }
 }
 
+// Transcripts whose worker died, as long as this process runs. Read on the main thread, one could end the server
+const crashedFiles = new Set();
+
 const logUnreadable = (filePath, reason) => console.error(`Error parsing ${filePath}: ${reason}`);
 
 /** Store a transcript; one holding values that the tables do not take counts as unreadable. */
@@ -193,6 +196,8 @@ async function updateFiles(db, listings, { fingerprint, parseOptions, unreadable
   let lastWrite = performance.now();
   await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed, code }) => {
     if (error !== undefined && !unreadable.note(filePath, { code, message: error })) logUnreadable(filePath, error);
+    if (crashed) crashedFiles.add(filePath);
+    else crashedFiles.delete(filePath);
     // What the file holds may be fine, so it stays out of date and is read again next time
     if (unread || crashed) return;
     const listing = toRead.get(filePath);
@@ -201,7 +206,7 @@ async function updateFiles(db, listings, { fingerprint, parseOptions, unreadable
       writeBatch(db, changes, fingerprint);
       lastWrite = performance.now();
     }
-  }, parseOptions);
+  }, { workerOnly: crashedFiles, ...parseOptions });
   await writeAll(db, changes, fingerprint);
   return { parsed: toRead.size, removed };
 }

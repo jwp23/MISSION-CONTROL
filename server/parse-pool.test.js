@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { parseFiles } = require('./parse-pool');
 
 const WORKER_SCRIPT = path.join(__dirname, 'parse-worker.js');
@@ -160,6 +161,42 @@ describe('parseFiles', () => {
     for (const [, result] of calls) assert.match(result.error, /Cannot find module/);
   });
 
+  it('reports every file when making a worker fails at once', async () => {
+    // A path that is neither absolute nor starts with a dot
+    const calls = await collect(files, { workers: 2, workerScript: 'parse-worker.js' });
+
+    assertEachOnce(calls, files);
+    for (const [, result] of calls) {
+      assert.match(result.error, /absolute path/);
+      assert.equal(result.crashed, true);
+    }
+  });
+
+  it('reports the rest of the files when a dead worker cannot be replaced', async () => {
+    const workerScript = pathToFileURL(writeDoomedWorker('last', files[20], 'process.exit(3)'));
+    const calls = [];
+
+    await parseFiles(files, (file, result) => {
+      calls.push([file, result]);
+      if (result.crashed) workerScript.href = 'https://localhost/no-worker.js';
+    }, { workers: 1, workerScript });
+
+    assertEachOnce(calls, files);
+    assertParsed(calls.slice(0, 9)); // the larger files, which come first
+    assert.match(calls[9][1].error, /exited with code 3/);
+    for (const [, result] of calls.slice(10)) {
+      assert.match(result.error, /scheme file/);
+      assert.equal(result.crashed, true);
+    }
+  });
+
+  it('uses one worker when asked for none', { timeout: 5000 }, async () => {
+    const calls = await collect(files, { workers: 0 });
+
+    assertEachOnce(calls, files);
+    assertParsed(calls);
+  });
+
   it('resolves only after every worker has exited', async () => {
     let threadIds;
 
@@ -185,6 +222,30 @@ describe('parseFiles', () => {
     assert.equal(calls.length, 20);
     assertParsed(calls.slice(0, 19));
     assert.match(calls[19][1].error, /ENOENT/);
+  });
+
+  it('reads 21 files on workers, one fewer than there are processors and at most 8', async () => {
+    let calls;
+
+    const started = await workersStartedBy(async () => {
+      calls = await collect(files.slice(0, 21));
+    });
+
+    assert.equal(started.length, Math.max(1, Math.min(8, os.availableParallelism() - 1)));
+    assertEachOnce(calls, files.slice(0, 21));
+    assertParsed(calls);
+  });
+
+  it('reads the files named in workerOnly on a worker, however few there are', async () => {
+    let calls;
+
+    const started = await workersStartedBy(async () => {
+      calls = await collect(files.slice(0, 3), { workers: 1, workerOnly: new Set([files[1], 'another']) });
+    });
+
+    assert.equal(started.length, 1);
+    assertEachOnce(calls, files.slice(0, 3));
+    assertParsed(calls);
   });
 
   it('resolves for an empty list', async () => {

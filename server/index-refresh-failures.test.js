@@ -250,6 +250,12 @@ describe('transcripts that cannot be read', () => {
     assert.equal(logged().length, 1);
     assert.match(logged()[0], /s3\.jsonl.*exited with code 3/);
 
+    // On its own the file would be read by the calling thread, and could end the server
+    assert.equal((await refresh(index, { parseOptions: { workerScript } })).parsed, 1);
+    assert.equal(rowOf(index, files[3]).output, 100);
+    assert.equal(logged().length, 2);
+    assert.match(logged()[1], /s3\.jsonl.*exited with code 3/);
+
     assert.equal((await refresh(index)).parsed, 1);
     await assertLikeNewBuild(index);
   });
