@@ -760,6 +760,96 @@ describe('discoverSessions across sources', () => {
     assert.equal(s.projectKey, '(temp)');
     assert.equal(s.projectName, '(temp)');
   });
+
+  describe('what the cache holds after a scan', () => {
+    const transcriptOf = (source, encoded, sessionId) => path.join(source.projectsDir, encoded, `${sessionId}.jsonl`);
+    const cachedIds = () => scanner.cachedSessions().map(s => s.sessionId).sort();
+
+    function appendUsage(filePath, inputTokens, outputTokens, sessionId) {
+      const later = new Date(fs.statSync(filePath).mtimeMs + 10_000);
+      fs.appendFileSync(filePath, makeAssistantEntry('claude-sonnet-4-6', inputTokens, outputTokens, { sessionId }) + '\n');
+      fs.utimesSync(filePath, later, later);
+    }
+
+    beforeEach(() => {
+      loadTestConfig();
+      scanner.sessionCache.clear();
+    });
+
+    it('holds one entry for a transcript that changed', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'grows');
+      await scanner.discoverSessions([a], new Map());
+      const before = scanner.cachedSessions();
+      assert.equal(before.length, 1);
+      assert.equal(before[0].metrics.totalInputTokens, 10);
+
+      appendUsage(transcriptOf(a, '-home-u-p', 'grows'), 100, 50, 'grows');
+      await scanner.discoverSessions([a], new Map());
+
+      const after = scanner.cachedSessions();
+      assert.equal(after.length, before.length);
+      assert.equal(after[0].metrics.totalInputTokens, 110);
+      assert.equal(after[0].metrics.totalOutputTokens, 55);
+    });
+
+    it('holds one entry for a session whose subagent transcript changed', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'parent');
+      const subagentsDir = path.join(a.projectsDir, '-home-u-p', 'parent', 'subagents');
+      fs.mkdirSync(subagentsDir, { recursive: true });
+      const subagentPath = path.join(subagentsDir, 'agent-1.jsonl');
+      fs.writeFileSync(subagentPath, makeAssistantEntry('claude-haiku-4-5', 1, 2, { sessionId: 'parent' }) + '\n');
+      await scanner.discoverSessions([a], new Map());
+
+      appendUsage(subagentPath, 100, 50, 'parent');
+      await scanner.discoverSessions([a], new Map());
+
+      const cached = scanner.cachedSessions();
+      assert.equal(cached.length, 1);
+      assert.equal(cached[0].metrics.totalInputTokens, 111);
+    });
+
+    it('forgets a deleted transcript', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'kept');
+      const b = makeSource('m2', '-home-u-p', '/home/u/p', 'deleted');
+      await scanner.discoverSessions([a, b], new Map());
+      assert.deepEqual(cachedIds(), ['deleted', 'kept']);
+
+      fs.rmSync(transcriptOf(b, '-home-u-p', 'deleted'));
+      await scanner.discoverSessions([a, b], new Map());
+
+      assert.deepEqual(cachedIds(), ['kept']);
+    });
+
+    it('forgets a source that is gone', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'here');
+      const b = makeSource('m2', '-home-u-p', '/home/u/p', 'gone');
+      await scanner.discoverSessions([a, b], new Map());
+      assert.equal(scanner.cachedSessions().length, 2);
+
+      await scanner.discoverSessions([a], new Map());
+
+      assert.deepEqual(scanner.cachedSessions().map(s => s.machine), ['m1']);
+    });
+
+    it('keeps unchanged transcripts without parsing them again', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'same');
+      const [first] = await scanner.discoverSessions([a], new Map());
+      const [second] = await scanner.discoverSessions([a], new Map());
+      assert.equal(second, first);
+      assert.deepEqual(scanner.cachedSessions(), [first]);
+    });
+
+    it('removes nothing when a single project is read on its own', async () => {
+      const a = makeSource('m1', '-home-u-p', '/home/u/p', 'scanned');
+      const b = makeSource('m2', '-home-u-q', '/home/u/q', 'read-alone');
+      await scanner.discoverSessions([a], new Map());
+
+      await scanner.getProjectSessions(
+        { machine: 'm2', projectsDir: b.projectsDir, encodedPath: '-home-u-q', sessionsDir: path.join(b.projectsDir, '-home-u-q') }, {});
+
+      assert.deepEqual(cachedIds(), ['read-alone', 'scanned']);
+    });
+  });
 });
 
 describe('discoverCoworkSessions', () => {
@@ -814,6 +904,20 @@ describe('discoverCoworkSessions', () => {
     writeMeta({ title: 'Named machine', userSelectedFolders: [] });
     const [s] = await scanner.discoverSessions([source('oryxp-9')], new Map());
     assert.equal(s.machine, 'oryxp-9');
+  });
+
+  it('stays cached across scans until its metadata is gone', async () => {
+    scanner.sessionCache.clear();
+    writeTranscript();
+    writeMeta({ title: 'Kept', userSelectedFolders: [] });
+    const [first] = await scanner.discoverSessions([source()], new Map());
+    const [second] = await scanner.discoverSessions([source()], new Map());
+    assert.equal(second, first);
+    assert.deepEqual(scanner.cachedSessions(), [first]);
+
+    fs.rmSync(path.join(orgDir, `${META_ID}.json`));
+    await scanner.discoverSessions([source()], new Map());
+    assert.deepEqual(scanner.cachedSessions(), []);
   });
 
   it('files a session with no attached folder under (cowork)', async () => {

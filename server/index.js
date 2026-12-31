@@ -65,8 +65,6 @@ function scoped(sessions, query) {
   return scope.scopedSessions(sessions, query, localMachine);
 }
 
-const cachedSessions = () => Array.from(scanner.sessionCache.values());
-
 // --- API Routes ---
 
 // List all discovered projects with aggregate stats
@@ -112,7 +110,7 @@ function sessionRow(s) {
 // All sessions across all projects (lightweight list)
 app.get('/api/sessions/all', async (req, res) => {
   try {
-    const inScope = scoped(cachedSessions(), req.query);
+    const inScope = scoped(scanner.cachedSessions(), req.query);
     res.json(inScope.map(sessionRow).sort((a, b) => (b.firstTimestamp || 0) - (a.firstTimestamp || 0)));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -122,7 +120,7 @@ app.get('/api/sessions/all', async (req, res) => {
 // Per-machine totals for the current project and window; [] when single-source
 app.get('/api/machines', (req, res) => {
   try {
-    const inScope = scoped(cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
+    const inScope = scoped(scanner.cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
     res.json(scope.machinesSummary(inScope));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -133,7 +131,7 @@ app.get('/api/machines', (req, res) => {
 // Unscoped on purpose — a copied history is a mirror problem, not a view problem.
 app.get('/api/duplicates', (req, res) => {
   try {
-    res.json(scope.duplicateReport(cachedSessions(), localMachine));
+    res.json(scope.duplicateReport(scanner.cachedSessions(), localMachine));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -143,7 +141,7 @@ app.get('/api/duplicates', (req, res) => {
 app.get('/api/sessions/:sessionId', async (req, res) => {
   try {
     // Scoped so the totals agree with the session lists
-    const found = scoped(cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
+    const found = scoped(scanner.cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
 
     if (found) {
       // The message ledger is bookkeeping, not part of the response
@@ -163,7 +161,7 @@ app.get('/api/search', async (req, res) => {
     const query = (req.query.q || '').toLowerCase().trim();
     if (!query) return res.json([]);
 
-    const inScope = scoped(cachedSessions(), req.query);
+    const inScope = scoped(scanner.cachedSessions(), req.query);
     const results = [];
     for (const session of inScope) {
       if (session.summary?.toLowerCase().includes(query) ||
@@ -201,7 +199,7 @@ app.get('/api/search', async (req, res) => {
 // Global aggregate stats
 app.get('/api/stats', async (req, res) => {
   try {
-    const sessions = scoped(cachedSessions(), req.query);
+    const sessions = scoped(scanner.cachedSessions(), req.query);
     const aggregate = scanner.aggregateSessions(sessions);
     const activeSessions = scanner.getActiveSessions();
 
@@ -221,7 +219,7 @@ app.get('/api/stats', async (req, res) => {
 app.get('/api/usage-stats', async (req, res) => {
   try {
     const timeZone = timerange.toTimeZone(req.query.tz);
-    const daily = dailyUsage(scoped(cachedSessions(), req.query), timeZone);
+    const daily = dailyUsage(scoped(scanner.cachedSessions(), req.query), timeZone);
     res.json({ ...usagePoints(daily, timerange.parseRange(req.query), Date.now(), timeZone), days: daily });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -231,7 +229,7 @@ app.get('/api/usage-stats', async (req, res) => {
 // Monthly stats — aggregate tokens and cost per month
 app.get('/api/monthly-stats', async (req, res) => {
   try {
-    const sessions = scoped(cachedSessions(), req.query);
+    const sessions = scoped(scanner.cachedSessions(), req.query);
     const timeZone = timerange.toTimeZone(req.query.tz);
     const monthlyMap = {}; // 'YYYY-MM' -> { month, cost, tokens, sessions, durationMs }
 
@@ -276,7 +274,7 @@ app.post('/api/restore/:sessionId', async (req, res) => {
     if (!cwd) return res.status(400).json({ error: 'cwd is required' });
 
     // Cowork sessions ran inside the Desktop app's VM; there is no CLI resume for them
-    const session = cachedSessions().find(s => s.sessionId === req.params.sessionId);
+    const session = scanner.cachedSessions().find(s => s.sessionId === req.params.sessionId);
     if (session?.source === 'cowork') {
       return res.status(400).json({ error: 'Cowork sessions cannot be resumed from the dashboard' });
     }
