@@ -2,14 +2,13 @@ const express = require('express');
 const path = require('node:path');
 const config = require('./config');
 const scanner = require('./scanner');
-const parser = require('./parser');
 const restore = require('./restore');
 const sessionState = require('./session-state');
 const timerange = require('./timerange');
-const { dailyUsage, usagePoints } = require('./usage-points');
+const { monthlyRows, usagePoints } = require('./usage-points');
 const beads = require('./beads');
 const { shareRunning } = require('./session-scan');
-const { parsePageQuery, pageRows, PageQueryError } = require('./session-page');
+const { parsePageQuery, PageQueryError } = require('./session-page');
 const planUsage = require('./plan-usage');
 
 const app = express();
@@ -33,148 +32,78 @@ const firstRefresh = pricing.refresh().then((changed) => { if (changed) console.
 pricing.startAutoRefresh();
 
 const sources = require('./sources');
-const scope = require('./scope');
+const { openIndex, getMeta } = require('./session-index');
+const { refreshIndex } = require('./index-refresh');
+const queries = require('./index-queries');
 
-// One history index per source; the mirror may lack history.jsonl, which yields an empty index
-const historyIndexes = new Map();
-async function loadHistoryIndexes(list) {
-  for (const src of list) {
-    if (src.kind === 'cowork' || historyIndexes.has(src.machine)) continue;
-    const historyPath = path.join(path.dirname(src.projectsDir), 'history.jsonl');
-    try {
-      historyIndexes.set(src.machine, await parser.buildHistoryIndex(historyPath));
-    } catch (err) {
-      console.error(`Failed to build history index for ${src.machine ?? 'local'}:`, err.message);
-      historyIndexes.set(src.machine, {});
-    }
-  }
-}
+const index = openIndex();
 
 // Which machine we are running on, per agent-downlink; null without a mirror.
-// Breaks ties when two sources hold the same session — see scope.duplicateReport.
+// Its copy of a session is the one that counts when several machines hold it.
 let localMachine = null;
 
-/** Resolve sources, parse every session (cached), return the flat list. */
-async function loadAllSessions() {
-  await firstRefresh; // a parsed session keeps its cost, so the prices have to be current first
-  const { sources: list, localMachine: machine } = sources.resolveSources();
-  localMachine = machine;
-  await loadHistoryIndexes(list);
-  return { sessions: await scanner.discoverSessions(list, historyIndexes), localMachine };
+/** Bring the index up to date with every source. */
+async function readSources() {
+  await firstRefresh; // new prices mean recalculating every cost, so wait for them
+  const resolved = sources.resolveSources();
+  localMachine = resolved.localMachine;
+  await refreshIndex(index, resolved);
 }
 
-// Every full scan goes through here, so only one runs at a time
-const sessionScan = shareRunning(loadAllSessions);
+// Every refresh goes through here, so only one runs at a time and each failure is logged once
+const sessionScan = shareRunning(async () => {
+  try {
+    await readSources();
+  } catch (err) {
+    console.error(`Failed to scan sessions: ${err.message}`);
+    throw err;
+  }
+});
 
-/** Every endpoint scopes through here so source precedence is applied once. */
-function scoped(sessions, query) {
-  return scope.scopedSessions(sessions, query, localMachine);
+const isBuilt = () => getMeta(index.db, 'built') === '1';
+
+/** The index as the last refresh left it. Before the first ever has ended, waits for it. */
+async function builtIndex() {
+  if (!isBuilt()) await sessionScan.settled();
+  // Without this, a failed first build would show as a history without sessions
+  if (!isBuilt()) throw new Error('The sessions could not be read. The server log says why.');
+  return index.db;
 }
+
+/** What session-state.js and config.json add to sessions, as the queries take it. */
+const additions = () => ({
+  overrides: sessionState.get().sessions,
+  multiplier: config.get().timeSaved.multiplier
+});
 
 // --- API Routes ---
 
 // List all discovered projects with aggregate stats
 app.get('/api/projects', async (req, res) => {
   try {
-    const { sessions } = await sessionScan.start();
-    const inScope = scoped(sessions, { machine: req.query.machine });
-    res.json(scope.groupProjects(inScope));
+    await sessionScan.start();
+    res.json(queries.projectRows(index.db, queries.scopeOf({ machine: req.query.machine }), additions()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-/** The status fields of a session table row. */
-function statusFields(sessionId) {
-  const ss = sessionState.getStatus(sessionId);
-  return { status: ss?.status ?? null, statusNote: ss?.note ?? null };
-}
-
-/** A session as the session table shows it. */
-function sessionRow(s) {
-  const summaryOverride = sessionState.getSummary(s.sessionId);
-  return {
-    sessionId: s.sessionId,
-    sessionName: s.sessionName || null,
-    summary: summaryOverride != null ? summaryOverride : s.summary,
-    primaryModel: s.primaryModel,
-    models: s.models,
-    firstTimestamp: s.firstTimestamp,
-    lastTimestamp: s.lastTimestamp,
-    totalTokens: s.metrics.totalInputTokens + s.metrics.totalOutputTokens +
-                 s.metrics.totalCacheReadTokens + s.metrics.totalCacheWriteTokens,
-    totalCost: s.metrics.totalCost,
-    durationMs: s.metrics.totalDurationMs,
-    turnCount: s.metrics.turnCount,
-    toolCallCount: s.metrics.toolCallCount,
-    subagentCount: s.subagentCount,
-    timeSaved: s.timeSaved,
-    ...statusFields(s.sessionId),
-    machine: s.machine,
-    projectKey: s.projectKey,
-    projectName: s.projectName,
-    source: s.source
-  };
-}
-
-/** The history.jsonl entries of each session id: the first one on each machine that has any. */
-function historyEntries() {
-  const bySession = new Map();
-  for (const index of historyIndexes.values()) {
-    for (const [sessionId, entry] of Object.entries(index)) {
-      if (!bySession.has(sessionId)) bySession.set(sessionId, []);
-      bySession.get(sessionId).push(entry);
-    }
-  }
-  return bySession;
-}
-
-const historyText = (entries) => entries?.map((e) => e.display).join('\n');
-
-/** Rows for sessions that history.jsonl names but no transcript holds. */
-function historyOnlyRows(history, query) {
-  const transcripts = new Set(scanner.cachedSessions().map((s) => s.sessionId));
-  const rows = [];
-  for (const [sessionId, entries] of history) {
-    if (transcripts.has(sessionId)) continue;
-    const [{ display, project, timestamp }] = entries;
-    rows.push({
-      sessionId,
-      summary: sessionState.getSummary(sessionId) ?? display,
-      project,
-      firstTimestamp: timestamp,
-      ...statusFields(sessionId),
-      historyText: historyText(entries)
-    });
-  }
-  return timerange.filterSessions(rows, timerange.parseRange(query));
-}
-
 // One page of sessions, sorted and searched
 app.get('/api/sessions', async (req, res) => {
   try {
     const page = parsePageQuery(req.query);
-    await sessionScan.settled(); // a running scan has loaded only some of the sessions
-    let rows = scoped(scanner.cachedSessions(), req.query).map(sessionRow);
-    if (page.q) {
-      const history = historyEntries();
-      rows = rows.map((row) => ({ ...row, historyText: historyText(history.get(row.sessionId)) }));
-      // Project, machine and status are unknown for a session without a transcript
-      if (!req.query.project && !req.query.machine && !page.status) {
-        rows = rows.concat(historyOnlyRows(history, req.query));
-      }
-    }
-    res.json(pageRows(rows, page));
+    const db = await builtIndex();
+    res.json(queries.sessionPage(db, queries.scopeOf(req.query), page, additions()));
   } catch (err) {
     res.status(err instanceof PageQueryError ? 400 : 500).json({ error: err.message });
   }
 });
 
 // Per-machine totals for the current project and window; [] when single-source
-app.get('/api/machines', (req, res) => {
+app.get('/api/machines', async (req, res) => {
   try {
-    const inScope = scoped(scanner.cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
-    res.json(scope.machinesSummary(inScope));
+    const scope = queries.scopeOf({ ...req.query, machine: null });
+    res.json(queries.machineRows(await builtIndex(), scope, additions()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -182,9 +111,9 @@ app.get('/api/machines', (req, res) => {
 
 // Machines whose transcripts are a copy of another machine's; [] when healthy.
 // Unscoped on purpose — a copied history is a mirror problem, not a view problem.
-app.get('/api/duplicates', (req, res) => {
+app.get('/api/duplicates', async (req, res) => {
   try {
-    res.json(scope.duplicateReport(scanner.cachedSessions(), localMachine));
+    res.json(queries.duplicateRows(await builtIndex()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -193,15 +122,12 @@ app.get('/api/duplicates', (req, res) => {
 // Get detailed metrics for a single session
 app.get('/api/sessions/:sessionId', async (req, res) => {
   try {
-    // Scoped so the totals agree with the session lists
-    const found = scoped(scanner.cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
+    const detail = queries.sessionDetail(await builtIndex(), req.params.sessionId, additions());
 
-    if (found) {
-      // The message ledger is bookkeeping, not part of the response
-      const { messages, ...detail } = found;
+    if (detail) {
       res.json(detail);
     } else {
-      res.status(404).json({ error: 'Session not found in cache. Load the project first.' });
+      res.status(404).json({ error: 'Session not found' });
     }
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -211,15 +137,14 @@ app.get('/api/sessions/:sessionId', async (req, res) => {
 // Global aggregate stats
 app.get('/api/stats', async (req, res) => {
   try {
-    const sessions = scoped(scanner.cachedSessions(), req.query);
-    const aggregate = scanner.aggregateSessions(sessions);
+    const { projectCount, ...aggregate } = queries.totals(await builtIndex(), queries.scopeOf(req.query), additions());
     const activeSessions = scanner.getActiveSessions();
 
     res.json({
       ...aggregate,
       activeSessions,
       localMachine,
-      projectCount: new Set(sessions.map(s => s.projectKey)).size,
+      projectCount,
       multiplier: config.get().timeSaved.multiplier
     });
   } catch (err) {
@@ -231,9 +156,9 @@ app.get('/api/stats', async (req, res) => {
 // window, and the same usage per day as `days`
 app.get('/api/usage-stats', async (req, res) => {
   try {
-    const timeZone = timerange.toTimeZone(req.query.tz);
-    const daily = dailyUsage(scoped(scanner.cachedSessions(), req.query), timeZone);
-    res.json({ ...usagePoints(daily, timerange.parseRange(req.query), Date.now(), timeZone), days: daily });
+    const scope = queries.scopeOf(req.query);
+    const days = queries.dailyRows(await builtIndex(), scope);
+    res.json({ ...usagePoints(days, scope.range, Date.now(), scope.timeZone), days });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -242,25 +167,7 @@ app.get('/api/usage-stats', async (req, res) => {
 // Monthly stats — aggregate tokens and cost per month
 app.get('/api/monthly-stats', async (req, res) => {
   try {
-    const sessions = scoped(scanner.cachedSessions(), req.query);
-    const timeZone = timerange.toTimeZone(req.query.tz);
-    const monthlyMap = {}; // 'YYYY-MM' -> { month, cost, tokens, sessions, durationMs }
-
-    for (const s of sessions) {
-      if (!s.firstTimestamp) continue;
-      const month = timerange.dayOf(s.firstTimestamp, timeZone).slice(0, 7);
-      if (!monthlyMap[month]) {
-        monthlyMap[month] = { month, tokens: 0, cost: 0, sessions: 0, durationMs: 0 };
-      }
-      monthlyMap[month].tokens += s.metrics.totalInputTokens + s.metrics.totalOutputTokens +
-                                   s.metrics.totalCacheReadTokens + s.metrics.totalCacheWriteTokens;
-      monthlyMap[month].cost += s.metrics.totalCost;
-      monthlyMap[month].sessions++;
-      monthlyMap[month].durationMs += s.metrics.totalDurationMs;
-    }
-
-    const monthly = Object.values(monthlyMap).sort((a, b) => a.month.localeCompare(b.month));
-    res.json(monthly);
+    res.json(monthlyRows(queries.dailyRows(await builtIndex(), queries.scopeOf(req.query))));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -287,7 +194,7 @@ app.post('/api/restore/:sessionId', async (req, res) => {
     if (!cwd) return res.status(400).json({ error: 'cwd is required' });
 
     // Cowork sessions ran inside the Desktop app's VM; there is no CLI resume for them
-    const session = scanner.cachedSessions().find(s => s.sessionId === req.params.sessionId);
+    const session = queries.sessionDetail(await builtIndex(), req.params.sessionId, additions());
     if (session?.source === 'cowork') {
       return res.status(400).json({ error: 'Cowork sessions cannot be resumed from the dashboard' });
     }
@@ -344,13 +251,7 @@ app.put('/api/sessions/:sessionId/summary', (req, res) => {
 // WIP marks, each with where its session lives so every project can be counted
 app.get('/api/wip', async (req, res) => {
   try {
-    await sessionScan.settled(); // until then a session's project can be unknown
-    const sessions = new Map(scoped(scanner.cachedSessions(), {}).map((s) => [s.sessionId, s]));
-    const wip = Object.entries(sessionState.getWipSessions()).map(([sessionId, entry]) => {
-      const session = sessions.get(sessionId);
-      return [sessionId, { ...entry, projectKey: session?.projectKey ?? null, machine: session?.machine ?? null }];
-    });
-    res.json(Object.fromEntries(wip));
+    res.json(queries.wipSessions(await builtIndex(), additions().overrides));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -359,9 +260,8 @@ app.get('/api/wip', async (req, res) => {
 app.get('/api/beads', async (req, res) => {
   try {
     const range = timerange.parseRange(req.query);
-    // Never scans: the sessions already loaded will do, once any running scan has ended
-    await sessionScan.settled();
-    const projects = scope.groupProjects(scanner.cachedSessions())
+    // Never scans: the sessions already read will do
+    const projects = queries.projectFolders(await builtIndex())
       .filter((p) => p.hasBeads && (!req.query.project || p.key === req.query.project));
     const results = await Promise.all(projects.map(async (p) => ({ name: p.name, ...await beads.getBeadRecords(p.localPath) })));
     const { created, closed } = beads.countBeads(results.flatMap((e) => e.records), range);
@@ -378,9 +278,10 @@ const port = cfg.port || 9000;
 // Loopback only: the API has no authentication
 app.listen(port, '127.0.0.1', () => {
   console.log(`CC-Mission-Control running at http://localhost:${port}`);
+  // Requests can be answered before the first refresh gets to this
   const { sources: list, localMachine: machine } = sources.resolveSources();
   localMachine = machine;
   console.log(`Sources: ${list.map(s => s.machine ?? 'local').join(', ')}`);
   console.log(`Claude data: ${cfg.claudeDir}`);
-  sessionScan.start().catch((err) => console.error(`Failed to scan sessions at start: ${err.message}`));
+  sessionScan.start().catch(() => {}); // logged by the scan itself
 });

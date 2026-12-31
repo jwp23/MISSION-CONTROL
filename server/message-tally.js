@@ -4,12 +4,15 @@
  * once, and taken back out of any session that only holds a copy of it.
  */
 
+/** A total within the integers that JavaScript holds exactly, which are all that node:sqlite can read back. */
+const capTotal = (total) => Math.max(Number.MIN_SAFE_INTEGER, Math.min(total, Number.MAX_SAFE_INTEGER));
+
 /** Add (sign 1) or remove (sign -1) one message from a metrics object. */
 function tallyMessage(metrics, message, sign = 1) {
   metrics.messageCount += sign;
   if (message.synthetic) return;
   metrics.turnCount += sign;
-  metrics.toolCallCount += sign * message.toolCalls.size;
+  metrics.toolCallCount += sign * message.toolCalls;
 
   if (!message.usage) return;
   metrics.totalInputTokens += sign * message.usage.input;
@@ -28,11 +31,4 @@ function tallyModel(byModel, { model, usage }, sign) {
   if (!totals.input && !totals.output && !totals.cacheRead && !totals.cacheWrite) delete byModel[model];
 }
 
-/** A copy of the metrics with these messages removed; the original is untouched. */
-function withoutMessages(metrics, messages) {
-  const result = structuredClone(metrics);
-  for (const message of messages) tallyMessage(result, message, -1);
-  return result;
-}
-
-module.exports = { tallyMessage, withoutMessages };
+module.exports = { capTotal, tallyMessage };

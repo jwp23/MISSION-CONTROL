@@ -77,16 +77,4 @@ function inRange(ts, range) {
   if (range.to !== null && n > range.to) return false;
   return true;
 }
-function filterSessions(sessions, range) {
-  if (range.from === null && range.to === null) return sessions;
-  return sessions.filter((s) => inRange(s.firstTimestamp, range));
-}
-function filterByProject(sessions, projectKey) {
-  if (!projectKey) return sessions;
-  return sessions.filter((s) => s.projectKey === projectKey);
-}
-function filterByMachine(sessions, machine) {
-  if (!machine) return sessions;
-  return sessions.filter((s) => s.machine === machine);
-}
-module.exports = { toMs, toTimeZone, dayOf, parseRange, inRange, filterSessions, filterByProject, filterByMachine };
+module.exports = { toMs, toTimeZone, dayOf, parseRange, inRange };

@@ -3,11 +3,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const pricing = require('./pricing');
 const { compareWithClaudeCode, verdict } = require('./reconcile');
 
 let claudeDir;
-before(() => { claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reconcile-')); });
-after(() => { fs.rmSync(claudeDir, { recursive: true, force: true }); });
+before(() => {
+  claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reconcile-'));
+  pricing.init({ historyPath: path.join(claudeDir, 'pricing-history.json') });
+});
+after(() => {
+  fs.rmSync(claudeDir, { recursive: true, force: true });
+  pricing._resetForTesting();
+});
 
 /** A session transcript holding one message of the given size, and Claude Code's record of it. */
 function project(cwd, sessionId, { transcript, recorded, startedAt }) {
@@ -39,6 +46,26 @@ describe('compareWithClaudeCode', () => {
       { sessionId: 's-new', ours: 90, theirs: 100 },
       { sessionId: 's-old', ours: 200, theirs: 100 },
     ]);
+  });
+
+  it('reads only the folders of the recorded projects', async () => {
+    const [cwd, record] = project('/w/recorded', 's-recorded', { transcript: 100, recorded: 100, startedAt: 1 });
+    // Listing this folder fails
+    const other = path.join(claudeDir, 'projects', '-w-other');
+    fs.mkdirSync(other, { recursive: true });
+    fs.symlinkSync(path.join(claudeDir, 'nowhere'), path.join(other, 'dangling.jsonl'));
+
+    const rows = await compareWithClaudeCode({ claudeDir, projects: { [cwd]: record } });
+
+    assert.deepEqual(rows.map((r) => r.sessionId), ['s-recorded']);
+  });
+
+  it('leaves out a session whose transcript is in another project\'s folder', async () => {
+    const [cwd, record] = project('/w/holder', 's-held', { transcript: 100, recorded: 100, startedAt: 1 });
+
+    const rows = await compareWithClaudeCode({ claudeDir, projects: { [cwd]: record, '/w/visitor': record } });
+
+    assert.equal(rows.length, 1);
   });
 });
 

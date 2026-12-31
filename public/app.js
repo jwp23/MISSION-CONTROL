@@ -558,7 +558,7 @@ function BeadCost({ view }) {
     loading={view.state === 'loading' || view.costLoading} title={view.title} />;
 }
 
-// Both read the server's session cache, so call only after projects have loaded.
+// Both answer from the last refresh of the index, which loading the projects runs, so call only after that.
 function loadSessionHealth(setWipSessions, setDuplicates) {
   fetch('/api/wip').then(r => r.json()).then(setWipSessions).catch(console.error);
   fetch('/api/duplicates').then(r => r.json()).then(setDuplicates).catch(() => setDuplicates([]));

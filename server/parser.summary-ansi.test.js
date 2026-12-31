@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { parseSessionFile } = require('./parser');
+const { readTranscript } = require('./parser');
 
 const ESC = '';
 
@@ -30,7 +30,7 @@ async function summaryOf(text, name = 'session') {
     })
   ];
   fs.writeFileSync(file, lines.join('\n') + '\n');
-  const result = await parseSessionFile(file);
+  const result = await readTranscript(file);
   return result.summary;
 }
 
@@ -47,7 +47,7 @@ async function sessionNameOf(entry, name = 'named') {
     JSON.stringify(entry)
   ];
   fs.writeFileSync(file, lines.join('\n') + '\n');
-  const result = await parseSessionFile(file);
+  const result = await readTranscript(file);
   return result.sessionName;
 }
 

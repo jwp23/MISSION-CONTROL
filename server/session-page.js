@@ -41,37 +41,4 @@ function parsePageQuery(query) {
   };
 }
 
-/** Ascending order of two column values; missing ones are lowest. */
-function compareValues(a, b) {
-  const missingA = a === null || a === undefined;
-  const missingB = b === null || b === undefined;
-  if (missingA || missingB) return Number(missingB) - Number(missingA);
-  return typeof a === 'string' ? textOrder.compare(a, b) : a - b;
-}
-
-function compareIds(a, b) {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
-}
-
-function matches(row, needle) {
-  return [row.summary, row.sessionName, row.sessionId, row.historyText]
-    .some((text) => text?.toLowerCase().includes(needle));
-}
-
-/**
- * One page of the rows that pass the page's filter and search, and how many pass.
- * `historyText` is searched but not returned.
- */
-function pageRows(rows, { q, status, sort, dir, offset, limit }) {
-  const needle = q.toLowerCase();
-  const found = rows.filter((row) => (!status || row.status === status) && (!needle || matches(row, needle)));
-  const sign = dir === 'asc' ? 1 : -1;
-  found.sort((a, b) => sign * compareValues(a[sort], b[sort]) || compareIds(a.sessionId, b.sessionId));
-  return {
-    total: found.length,
-    rows: found.slice(offset, offset + limit).map(({ historyText, ...row }) => row)
-  };
-}
-
-module.exports = { parsePageQuery, pageRows, PageQueryError, SORT_FIELDS };
+module.exports = { parsePageQuery, PageQueryError, SORT_FIELDS, textOrder };

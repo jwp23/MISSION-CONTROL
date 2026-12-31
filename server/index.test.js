@@ -1,23 +1,13 @@
-const { describe, it, before, after, afterEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-
-const REPO = path.join(__dirname, '..');
-
-async function freePort() {
-  const probe = net.createServer().listen(0);
-  await once(probe, 'listening');
-  const { port } = probe.address();
-  probe.close();
-  await once(probe, 'close');
-  return port;
-}
+const { getJson, scratchServer, startServer, stopServer } = require('./test-server');
 
 function accepts(host, port) {
   return new Promise((resolve) => {
@@ -27,11 +17,6 @@ function accepts(host, port) {
     socket.on('error', () => settle(false));
     socket.on('timeout', () => settle(false));
   });
-}
-
-async function getJson(port, urlPath) {
-  const response = await fetch(`http://127.0.0.1:${port}${urlPath}`);
-  return response.json();
 }
 
 /** One session of 10 tokens on `model`, started on `date` at `time` UTC. */
@@ -45,57 +30,6 @@ function writeSession(claudeDir, date, { time = '12:00:00', model = 'claude-opus
       usage: { input_tokens: 4, output_tokens: 6 }
     }
   }));
-}
-
-/** A scratch copy of the server, so it reads a throwaway config.json and writes nothing into the repo. */
-async function scratchServer() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-server-'));
-  fs.cpSync(path.join(REPO, 'server'), path.join(root, 'server'), { recursive: true });
-  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
-  const port = await freePort();
-  fs.writeFileSync(path.join(root, 'config.json'),
-    JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
-  // Preloaded into the server, so its price refresh stays off the network
-  fs.writeFileSync(path.join(root, 'no-network.js'),
-    "global.fetch = async () => { throw new Error('no network in tests'); };\n");
-  return { root, port };
-}
-
-// What the server logs once its price refresh has found that there is no network
-const NO_PRICES = /^pricing: using last known prices \(no network in tests\)$/m;
-
-/** Runs the real entry point of a scratch copy; resolves once it is listening and has logged `expected`. */
-async function startServer(root, { env = {}, stderr = 'inherit', expected = [NO_PRICES] } = {}) {
-  const server = spawn(process.execPath, ['--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')], {
-    env: { ...process.env, HOME: root, ...env },
-    stdio: ['ignore', 'pipe', stderr]
-  });
-  let output = '';
-  await new Promise((resolve, reject) => {
-    const deadline = setTimeout(() => {
-      server.kill();
-      reject(new Error(`server did not start as expected: ${output}`));
-    }, 5000);
-    server.stdout.on('data', (chunk) => {
-      output += chunk;
-      if (![/running at/, ...expected].every((line) => line.test(output))) return;
-      clearTimeout(deadline);
-      resolve();
-    });
-    server.on('exit', (code) => {
-      clearTimeout(deadline);
-      reject(new Error(`server exited with ${code}`));
-    });
-  });
-  return server;
-}
-
-async function stopServer(server) {
-  // exitCode stays null for a server ended by a signal
-  if (server?.exitCode === null && server.signalCode === null) {
-    server.kill();
-    await once(server, 'close');
-  }
 }
 
 async function putJson(port, urlPath, body) {
@@ -141,6 +75,12 @@ describe('dashboard server', () => {
 
   it('names the local machine in the stats, null without a mirror', async () => {
     assert.equal((await getJson(port, '/api/stats')).localMachine, null);
+  });
+
+  it('has no machines or duplicates to list without a mirror', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    assert.deepEqual(await getJson(port, '/api/machines'), []);
+    assert.deepEqual(await getJson(port, '/api/duplicates'), []);
   });
 
   it('accepts connections on 127.0.0.1', async () => {
@@ -368,6 +308,150 @@ describe('while the prices are being fetched at server start', () => {
     const { rows } = await answer;
     assert.deepEqual(rows.map((r) => [r.sessionId, r.totalCost]), [['2026-01-05', 16]]);
     await stopServer(server);
+    assert.equal(stderr, '');
+  });
+});
+
+describe('the session index file', () => {
+  let root, port, servers, stderr;
+
+  beforeEach(async () => {
+    ({ root, port } = await scratchServer());
+    for (const date of ['2026-01-05', '2026-01-06']) writeSession(path.join(root, '.claude'), date);
+    servers = [];
+    stderr = '';
+  });
+
+  afterEach(async () => {
+    for (const server of servers) await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  async function start(options) {
+    const server = await startServer(root, { stderr: 'pipe', ...options });
+    servers.push(server);
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+    return server;
+  }
+
+  const indexFile = () => path.join(root, 'session-index.db');
+  const idsAt = async (serverPort) => (await getJson(serverPort, '/api/sessions')).rows.map((r) => r.sessionId);
+  const statusOf = async (urlPath) => (await fetch(`http://127.0.0.1:${port}${urlPath}`)).status;
+
+  it('can be deleted between runs without losing a WIP mark or an edited summary', async () => {
+    const listed = async () => (await getJson(port, '/api/sessions')).rows
+      .map((r) => [r.sessionId, r.summary, r.status, r.statusNote, r.totalTokens]);
+    const first = await start();
+    await putJson(port, '/api/sessions/2026-01-05/summary', { summary: 'Edited' });
+    await putJson(port, '/api/sessions/2026-01-05/status', { status: 'wip', note: 'n' });
+    const before = await listed();
+    assert.deepEqual(before[1], ['2026-01-05', 'Edited', 'wip', 'n', 10]);
+    await stopServer(first);
+
+    // Only the file itself: SQLite's -wal and -shm files stay behind
+    fs.rmSync(indexFile());
+    await start();
+    assert.deepEqual(await listed(), before);
+    assert.deepEqual(Object.keys(await getJson(port, '/api/wip')), ['2026-01-05']);
+    assert.ok(fs.existsSync(indexFile()));
+    assert.equal(stderr, '');
+  });
+
+  it('holds each transcript under its own path when built under node --watch, as npm run dev does', async () => {
+    const ids = Array.from({ length: 28 }, (_, i) => `2026-02-${String(i + 1).padStart(2, '0')}`); // enough for worker threads
+    for (const id of ids) writeSession(path.join(root, '.claude'), id);
+    await start({ nodeArgs: ['--watch'] });
+
+    const { sessionCount, totalInputTokens, totalOutputTokens } = await getJson(port, '/api/stats');
+    assert.deepEqual([sessionCount, totalInputTokens, totalOutputTokens], [30, 120, 180]);
+    for (const id of ids) {
+      assert.equal(path.basename((await getJson(port, `/api/sessions/${id}`)).filePath), `${id}.jsonl`);
+    }
+    assert.equal(stderr, '');
+  });
+
+  it('serves two servers at once', async () => {
+    await start();
+    const { port: otherPort, root: otherRoot } = await scratchServer(); // for its free port
+    fs.rmSync(otherRoot, { recursive: true, force: true });
+    const configPath = path.join(root, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, 'utf8')), port: otherPort }));
+    await start();
+
+    const ports = [port, otherPort];
+    assert.deepEqual(await Promise.all(ports.map(idsAt)), Array(2).fill(['2026-01-06', '2026-01-05']));
+    writeSession(path.join(root, '.claude'), '2026-01-07');
+    const projects = await Promise.all(ports.map((p) => getJson(p, '/api/projects')));
+    assert.deepEqual(projects.map(([project]) => project.sessionCount), [3, 3]);
+    assert.deepEqual(await Promise.all(ports.map(idsAt)), Array(2).fill(['2026-01-07', '2026-01-06', '2026-01-05']));
+    assert.ok(fs.existsSync(indexFile()));
+    assert.equal(stderr, '');
+  });
+
+  it('answers from the last refresh while the next one runs, except for the project list', { timeout: 10_000 }, async () => {
+    fs.mkdirSync(path.join(root, 'mirror', 'desk'), { recursive: true });
+    fs.symlinkSync(path.join(root, '.claude'), path.join(root, 'mirror', 'desk', 'claude-code'));
+    fs.mkdirSync(path.join(root, '.config', 'agent-downlink'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.config', 'agent-downlink', 'config.toml'),
+      `mirror = ${JSON.stringify(path.join(root, 'mirror'))}\nmachine = "desk"\n`);
+    const first = await start();
+    await getJson(port, '/api/projects');
+    await stopServer(first);
+
+    // The refresh waits for the prices, which wait for this pipe until something is written
+    const pricesPath = path.join(root, 'litellm-prices');
+    execFileSync('mkfifo', [pricesPath]);
+    fs.writeFileSync(path.join(root, 'no-network.js'),
+      `global.fetch = () => require('node:fs').promises.readFile(${JSON.stringify(pricesPath)}).then(() => { throw new Error('no prices'); });\n`);
+    writeSession(path.join(root, '.claude'), '2026-01-07');
+    await start({ expected: [] });
+    let refreshed = false;
+    const projects = getJson(port, '/api/projects').then((answer) => { refreshed = true; return answer; });
+    assert.deepEqual(await idsAt(port), ['2026-01-06', '2026-01-05']);
+    const { sessionCount, localMachine } = await getJson(port, '/api/stats');
+    assert.deepEqual([sessionCount, localMachine], [2, 'desk']);
+    assert.equal((await getJson(port, '/api/beads')).machine, 'desk');
+    assert.equal(refreshed, false);
+
+    fs.writeFileSync(pricesPath, '\n', { flag: 'r+' }); // r+ does not wait for a reader
+    assert.equal((await projects)[0].sessionCount, 3);
+    assert.deepEqual(await idsAt(port), ['2026-01-07', '2026-01-06', '2026-01-05']);
+  });
+
+  it('gives an error rather than empty totals until a first build succeeds', async () => {
+    const locked = path.join(root, '.claude', 'projects', '-tmp-locked');
+    fs.mkdirSync(locked, { mode: 0 });
+    const server = await start();
+    for (const urlPath of ['/api/stats', '/api/sessions', '/api/wip', '/api/beads', '/api/projects']) {
+      assert.equal(await statusOf(urlPath), 500, urlPath);
+    }
+
+    fs.rmdirSync(locked);
+    assert.equal(await statusOf('/api/projects'), 200);
+    assert.deepEqual(await idsAt(port), ['2026-01-06', '2026-01-05']);
+    await stopServer(server);
+    // One line for the scan at start and one for that of /api/projects
+    assert.match(stderr, /^(Failed to scan sessions: EACCES.*-tmp-locked'\n){2}$/);
+  });
+
+  it('follows the multiplier at once, and prices from the next refresh', async () => {
+    const dir = path.join(root, '.claude', 'projects', '-tmp-usage');
+    fs.appendFileSync(path.join(dir, '2026-01-05.jsonl'),
+      `\n${JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 1000 })}\n`);
+    await start();
+    const session = async () => {
+      const { timeSaved, totalCost } = (await getJson(port, '/api/sessions')).rows[1];
+      return [timeSaved.multiplier, timeSaved.timeSavedMs, totalCost];
+    };
+    const [multiplier, timeSavedMs, cost] = await session();
+    assert.deepEqual([multiplier, timeSavedMs], [8, 7000]);
+
+    const rate = { input: 1e6, output: 2e6, cacheRead: 0, cacheWrite: 0 };
+    await putJson(port, '/api/config', { timeSaved: { multiplier: 3 }, pricing: { 'claude-opus-5': rate } });
+    assert.deepEqual(await session(), [3, 2000, cost]);
+    assert.equal((await getJson(port, '/api/stats')).timeSavedMs, 2000);
+    await getJson(port, '/api/projects');
+    assert.deepEqual(await session(), [3, 2000, 16]);
     assert.equal(stderr, '');
   });
 });

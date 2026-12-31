@@ -1,5 +1,5 @@
 'use strict';
-// Token and cost usage over time: per day, and grouped for charts of long windows.
+// Token and cost usage over time: days grouped into months, and for charts of long windows.
 // Dates are calendar days as 'YYYY-MM-DD' in the viewer's time zone.
 
 const { dayOf } = require('./timerange');
@@ -21,24 +21,19 @@ function addUsage(total, { tokens, cost, sessions, durationMs, models }) {
 
 const noUsage = () => ({ tokens: 0, cost: 0, sessions: 0, durationMs: 0, models: {} });
 
-/** Usage per day, oldest first, for the days on which a session started. */
-function dailyUsage(sessions, timeZone = 'UTC') {
-  const byDate = new Map();
-  for (const { firstTimestamp, metrics } of sessions) {
-    if (!firstTimestamp) continue;
-    const date = dayOf(firstTimestamp, timeZone);
-    if (!byDate.has(date)) byDate.set(date, { date, ...noUsage() });
-    addUsage(byDate.get(date), {
-      tokens: metrics.totalInputTokens + metrics.totalOutputTokens +
-              metrics.totalCacheReadTokens + metrics.totalCacheWriteTokens,
-      cost: metrics.totalCost,
-      sessions: 1,
-      durationMs: metrics.totalDurationMs,
-      models: Object.fromEntries(Object.entries(metrics.tokensByModel || {})
-        .map(([model, t]) => [model, t.input + t.output + t.cacheRead + t.cacheWrite]))
-    });
+/** Usage per month of `days` (from dailyRows in index-queries.js), oldest first, without a split by model. */
+function monthlyRows(days) {
+  const byMonth = new Map();
+  for (const { date, tokens, cost, sessions, durationMs } of days) {
+    const month = date.slice(0, 7);
+    if (!byMonth.has(month)) byMonth.set(month, { month, tokens: 0, cost: 0, sessions: 0, durationMs: 0 });
+    const total = byMonth.get(month);
+    total.tokens += tokens;
+    total.cost += cost;
+    total.sessions += sessions;
+    total.durationMs += durationMs;
   }
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return [...byMonth.values()];
 }
 
 /** What one chart point covers in a window from `from` to `to` (ms, both days included). */
@@ -64,7 +59,7 @@ function periodAround(date, unit) {
 }
 
 /**
- * Chart points for `days` (from dailyUsage): one per day, week or month, depending on how
+ * Chart points for `days` (from dailyRows in index-queries.js): one per day, week or month, depending on how
  * long the window is, including those without usage. The window is `range` (from
  * timerange.parseRange for `timeZone`) up to `now`; an open start falls back to the data. A window with
  * no usage at all has no points. `start` and `end` are the whole period's first and last
@@ -95,4 +90,4 @@ function usagePoints(days, range, now = Date.now(), timeZone = 'UTC') {
   return { unit, points: [...byStart.values()] };
 }
 
-module.exports = { dailyUsage, usagePoints };
+module.exports = { monthlyRows, usagePoints };

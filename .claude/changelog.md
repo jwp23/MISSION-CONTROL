@@ -11,6 +11,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Changed
 
+- Sessions are kept in `session-index.db`, a SQLite index that is rebuilt when deleted, instead of in memory (ADR-004). A restart reads only new and changed transcripts. Needs Node.js 24.15 or later.
 - **BREAKING:** `/api/sessions/all` and `/api/search` are replaced by `GET /api/sessions`, which sorts, searches, filters and pages on the server. The session table loads 100 rows at a time; search is no longer cut off at 50 results.
 - Bead counts are gathered for four projects at once, with a loading mark until they arrive; a failed export shows `—` with the project's name instead of a short total. Sessions are scanned at server start.
 - WIP counts in the sidebar cover every project.

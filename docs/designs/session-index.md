@@ -112,15 +112,15 @@ sorting and search make very deep scrolling unnecessary.
   with those names in the tooltip rather than a total that leaves them out.
 - `/api/stats` gains `localMachine`. The page takes it from there instead of
   from the bead response, so LAUNCH buttons do not wait for bead counts.
-- `/api/beads` never scans transcripts. It uses the sessions already loaded,
-  waiting for a scan only when one is running. A scan therefore also runs at
-  server start, from the first delivery on.
+- `/api/beads` never scans transcripts. It answers from the last completed
+  refresh (see "Refreshing"), and waits for a running one only when the index
+  has never been built. A refresh therefore also runs at server start.
 
 ## The index
 
 `server/session-index.js` owns the database. The file is `session-index.db` in
 the repository root, beside `session-state.json`, readable only by its owner,
-in WAL mode with a busy timeout. It and its `-wal` and `-shm` files are
+in WAL mode with a busy timeout. It and the files SQLite keeps beside it are
 gitignored. Tests use a temporary file or `:memory:`.
 
 ### What is stored
@@ -131,7 +131,8 @@ gitignored. Tests use a temporary file or `:memory:`.
 - **Messages:** one row per file and message: message key, model, timestamp,
   tool call count, synthetic flag, and raw token counts including the one-hour
   cache write count, plus the calculated cost. A message without an id gets a
-  key unique to its file and position. No message text is stored.
+  key unique to its file and position, which no message with an id can have. No
+  message text is stored.
 - **Sessions:** one row per session as the dashboard shows it, with totals and
   per-model totals split between main session and subagents.
 - **History:** session id, text and date from each `history.jsonl`.
@@ -159,7 +160,18 @@ file marked current whose sessions are out of date. Requests other than
 build finishes, they wait for it. Small refreshes parse on the main thread.
 
 A transcript that fails to parse is logged and skipped, and retried when it
-changes. Subagent files whose main session file is missing are not counted.
+changes. One that cannot be opened or read is logged, keeps what was known of
+it, and is retried at every refresh. One that is gone by the time it is listed,
+or is a link to nothing, is left out. A link to itself, or a file where a folder
+belongs, is logged and left out. Subagent files whose main session file is
+missing are not counted.
+
+No transcript can stop a refresh by what it holds. A token count or duration
+that is not a plausible number counts as 0, and a time outside 2000 to 2099 as
+missing. Totals of a session stop at 2^53 - 1, the largest integer that can be
+read back. A transcript with values the tables refuse counts as one that fails
+to parse, and nothing of it is stored. Errors of the database itself, such as a
+lock or a full disk, still fail the refresh.
 
 ### Counting each message once
 

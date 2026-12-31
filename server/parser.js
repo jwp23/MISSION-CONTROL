@@ -1,31 +1,27 @@
 const fs = require('node:fs');
 const readline = require('node:readline');
 const cost = require('./cost');
-const { tallyMessage } = require('./message-tally');
+const { capTotal } = require('./message-tally');
+
+// No transcript is from outside this century. Fixed limits, so that a file reads the same on any day
+const EARLIEST_TIME = Date.UTC(2000, 0, 1);
+const TIME_LIMIT = Date.UTC(2100, 0, 1);
 
 /**
- * Pick the model with the highest total token usage.
- * Falls back to first model in the set if no token data.
+ * A time from a transcript in ms; null if it is missing or cannot be true, so
+ * that a malformed one cannot stretch durations and charts over millennia
  */
-function pickPrimaryModel(tokensByModel, models) {
-  const entries = Object.entries(tokensByModel);
-  if (entries.length > 0) {
-    const sorted = entries.toSorted((a, b) => {
-      const totalA = a[1].input + a[1].output + a[1].cacheRead + a[1].cacheWrite;
-      const totalB = b[1].input + b[1].output + b[1].cacheRead + b[1].cacheWrite;
-      return totalB - totalA;
-    });
-    return sorted[0][0];
-  }
-  return models.size > 0 ? Array.from(models)[0] : 'unknown';
+function toTime(value) {
+  const time = new Date(value).getTime();
+  return time >= EARLIEST_TIME && time < TIME_LIMIT ? time : null;
 }
 
 /**
  * Track earliest/latest entry timestamps on the session state
  */
 function updateTimestamps(entry, session) {
-  if (!entry.timestamp) return;
-  const ts = new Date(entry.timestamp).getTime();
+  const ts = toTime(entry.timestamp);
+  if (ts === null) return;
   if (!session.firstTimestamp || ts < session.firstTimestamp) session.firstTimestamp = ts;
   if (!session.lastTimestamp || ts > session.lastTimestamp) session.lastTimestamp = ts;
 }
@@ -88,17 +84,43 @@ function collectUserMessage(entry, userMessages) {
   if (text.length > 5 && !isNoiseText(text)) userMessages.push(text);
 }
 
+// Far beyond any real count
+const MAX_COUNT = 1e12;
+
 /**
- * Token counts and cost of one message's usage object
+ * A number of tokens or milliseconds from a transcript; 0 if it is not a
+ * usable one, so that a malformed value cannot spoil the totals it is added to
  */
-function priceUsage(u, model, timestamp) {
+function toCount(value) {
+  const count = Number(value ?? 0);
+  return Math.abs(count) <= MAX_COUNT ? count : 0;
+}
+
+/**
+ * Token counts of one message's usage object
+ */
+function tokenCounts(u) {
   return {
-    input: u.input_tokens || 0,
-    output: u.output_tokens || 0,
-    cacheRead: u.cache_read_input_tokens || 0,
-    cacheWrite: u.cache_creation_input_tokens || 0,
-    cost: cost.calculateMessageCost(u, model, timestamp ? Date.parse(timestamp) : null)
+    input: toCount(u.input_tokens),
+    output: toCount(u.output_tokens),
+    cacheRead: toCount(u.cache_read_input_tokens),
+    cacheWrite: toCount(u.cache_creation_input_tokens),
+    cacheWrite1h: toCount(u.cache_creation?.ephemeral_1h_input_tokens)
   };
+}
+
+/**
+ * Cost of one message fact, at the rates in force when it was written
+ */
+function priceMessage({ usage, model, timestamp }) {
+  if (!usage) return 0;
+  return cost.calculateMessageCost({
+    input_tokens: usage.input,
+    output_tokens: usage.output,
+    cache_read_input_tokens: usage.cacheRead,
+    cache_creation_input_tokens: usage.cacheWrite,
+    cache_creation: { ephemeral_1h_input_tokens: usage.cacheWrite1h }
+  }, model, timestamp);
 }
 
 /**
@@ -106,7 +128,7 @@ function priceUsage(u, model, timestamp) {
  */
 function trackToolCall(block, message, session) {
   // A block without an id cannot repeat another, so it gets a key of its own
-  message.toolCalls.add(block.id ?? Symbol(block.name));
+  message.toolCallIds.add(block.id ?? Symbol(block.name));
   session.toolsUsed.add(block.name);
   // Track files modified
   if ((block.name === 'Edit' || block.name === 'Write' || block.name === 'MultiEdit') && block.input) {
@@ -127,18 +149,23 @@ function trackToolCall(block, message, session) {
  */
 function processAssistantEntry(entry, session) {
   const msg = entry.message;
-  const model = msg.model || 'unknown';
-  const key = msg.id ? `${msg.id}:${entry.requestId}` : Symbol('message');
-  let message = session.messages.get(key);
+  // The index replaces half a character, so do it here for every use of the name, and of the key
+  const model = (typeof msg.model === 'string' && msg.model.toWellFormed()) || 'unknown';
+  const key = msg.id ? `${msg.id}:${entry.requestId}`.toWellFormed() : null;
+  // A message without an id cannot repeat another, so it gets a slot of its own
+  const slot = key ?? Symbol('message');
+  let message = session.messages.get(slot);
   if (!message) {
-    message = { model, synthetic: model === '<synthetic>', usage: null, toolCalls: new Set() };
-    session.messages.set(key, message);
+    message = { key, model, timestamp: null, synthetic: model === '<synthetic>', usage: null, toolCallIds: new Set() };
+    session.messages.set(slot, message);
   }
   if (message.synthetic) return;
   session.models.add(model);
 
   if (msg.usage) {
-    message.usage = priceUsage(msg.usage, model, entry.timestamp);
+    message.usage = tokenCounts(msg.usage);
+    // Prices depend on when the usage was recorded
+    message.timestamp = toTime(entry.timestamp);
   }
 
   if (Array.isArray(msg.content)) {
@@ -149,9 +176,9 @@ function processAssistantEntry(entry, session) {
 }
 
 /**
- * Route one parsed JSONL entry into metrics and session state
+ * Route one parsed JSONL entry into session state
  */
-function processEntry(entry, metrics, session) {
+function processEntry(entry, session) {
   if (!session.sessionId && entry.sessionId) {
     session.sessionId = entry.sessionId;
   }
@@ -164,7 +191,7 @@ function processEntry(entry, metrics, session) {
   session.sessionName = extractSessionName(entry, session.sessionName);
 
   if (entry.type === 'user') {
-    metrics.messageCount++;
+    session.userMessageCount++;
     collectUserMessage(entry, session.userMessages);
   }
 
@@ -173,35 +200,24 @@ function processEntry(entry, metrics, session) {
   }
 
   // Track turn durations from system messages
-  if (entry.type === 'system' && entry.subtype === 'turn_duration' && entry.durationMs) {
-    metrics.totalDurationMs += entry.durationMs;
+  if (entry.type === 'system' && entry.subtype === 'turn_duration') {
+    session.durationMs = capTotal(session.durationMs + toCount(entry.durationMs));
   }
 }
 
 /**
- * Parse a session JSONL file and extract metrics
- * Returns: { sessionId, metrics, summary, timestamps, models, messages }
+ * Read a session JSONL file into facts: plain data, safe to send between
+ * threads. Nothing is priced and nothing is written.
  */
-async function parseSessionFile(filePath) {
-  const metrics = {
-    totalInputTokens: 0,
-    totalOutputTokens: 0,
-    totalCacheReadTokens: 0,
-    totalCacheWriteTokens: 0,
-    totalCost: 0,
-    totalDurationMs: 0,
-    turnCount: 0,
-    toolCallCount: 0,
-    messageCount: 0,
-    tokensByModel: {}
-  };
-
+async function readTranscript(filePath) {
   const session = {
     sessionId: null,
     sessionName: null,          // From custom-title or agent-name entries
     cwd: null,                  // First cwd encountered in transcript
     firstTimestamp: null,
     lastTimestamp: null,
+    userMessageCount: 0,
+    durationMs: 0,              // Sum of turn_duration entries
     userMessages: [],           // Collect first few user messages for summary
     toolsUsed: new Set(),       // Track tool names
     filesModified: new Set(),   // Track files edited/written
@@ -221,32 +237,26 @@ async function parseSessionFile(filePath) {
     } catch {
       continue;
     }
-    processEntry(entry, metrics, session);
+    processEntry(entry, session);
   }
-
-  for (const message of session.messages.values()) tallyMessage(metrics, message);
 
   // If no turn_duration events, estimate from timestamps
-  if (metrics.totalDurationMs === 0 && session.firstTimestamp && session.lastTimestamp) {
-    metrics.totalDurationMs = session.lastTimestamp - session.firstTimestamp;
+  if (session.durationMs === 0 && session.firstTimestamp && session.lastTimestamp) {
+    session.durationMs = session.lastTimestamp - session.firstTimestamp;
   }
-
-  // Build rich summary
-  const summary = buildSummary(session.userMessages, session.toolsUsed, session.filesModified, session.commandsRun);
 
   return {
     sessionId: session.sessionId,
     sessionName: session.sessionName,
     cwd: session.cwd,
-    filePath,
-    summary,
     firstTimestamp: session.firstTimestamp,
     lastTimestamp: session.lastTimestamp,
+    summary: buildSummary(session.userMessages, session.toolsUsed, session.filesModified, session.commandsRun),
     models: Array.from(session.models),
-    primaryModel: pickPrimaryModel(metrics.tokensByModel, session.models),
-    metrics,
-    messages: session.messages,
-    timeSaved: cost.calculateTimeSaved(metrics.totalDurationMs)
+    userMessageCount: session.userMessageCount,
+    durationMs: session.durationMs,
+    messages: Array.from(session.messages.values(),
+      ({ toolCallIds, ...message }) => ({ ...message, toolCalls: toolCallIds.size }))
   };
 }
 
@@ -340,4 +350,4 @@ async function buildHistoryIndex(historyPath) {
   return index;
 }
 
-module.exports = { parseSessionFile, buildHistoryIndex };
+module.exports = { readTranscript, priceMessage, buildHistoryIndex };

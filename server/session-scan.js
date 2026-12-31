@@ -1,6 +1,6 @@
 /**
  * Share one run of an async job between everyone who asks while it is running.
- * Overlapping transcript scans can drop each other's cache entries.
+ * Only one refresh of the session index may run at a time in a process.
  */
 function shareRunning(run) {
   let running = null;
@@ -15,7 +15,7 @@ function shareRunning(run) {
     try {
       await running;
     } catch {
-      // Reported by whoever called start()
+      // start() has given the error to its callers
     }
   }
 

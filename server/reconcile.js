@@ -10,7 +10,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const scanner = require('./scanner');
+const { sessionDetail } = require('./index-queries');
+const { refreshIndex } = require('./index-refresh');
+const { openIndex } = require('./session-index');
 
 const RECENT_SESSIONS = 10;
 const HIGHEST_MEDIAN = 1.15;
@@ -23,21 +25,35 @@ function recordedTokens(u) {
     + (u.cacheReadInputTokens || 0) + (u.cacheCreationInputTokens || 0);
 }
 
+/** The name of a project's folder under ~/.claude/projects. */
+const folderName = (cwd) => cwd.replaceAll(/[^a-zA-Z0-9]/g, '-');
+
+/** The last session Claude Code recorded for each project, where we can read it, by project path. */
+async function readLastSessions(projectsDir, projects) {
+  const index = openIndex({ path: ':memory:' });
+  try {
+    const folders = projects.map(([cwd]) => folderName(cwd));
+    await refreshIndex(index, { sources: [{ machine: null, projectsDir, folders }] });
+    return new Map(projects.map(([cwd, p]) => [cwd, sessionDetail(index.db, p.lastSessionId, {})])
+      .filter(([cwd, session]) => session?.encodedPath === folderName(cwd)));
+  } finally {
+    index.close();
+  }
+}
+
 /**
  * One row per project whose last session we can read, newest first. Only models
  * present on both sides count: Claude Code also makes calls it never writes down.
  */
 async function compareWithClaudeCode({ claudeDir, projects }) {
-  const projectsDir = path.join(claudeDir, 'projects');
   const newestFirst = Object.entries(projects)
     .filter(([, p]) => p.lastSessionId && p.lastModelUsage)
     .sort(([, a], [, b]) => (b.lastStartTime || 0) - (a.lastStartTime || 0));
 
+  const lastSessions = await readLastSessions(path.join(claudeDir, 'projects'), newestFirst);
   const rows = [];
   for (const [cwd, p] of newestFirst) {
-    const sessionsDir = path.join(projectsDir, cwd.replaceAll(/[^a-zA-Z0-9]/g, '-'));
-    const sessions = await scanner.getProjectSessions({ sessionsDir, projectsDir }, {});
-    const session = sessions.find(s => s.sessionId === p.lastSessionId);
+    const session = lastSessions.get(cwd);
     if (!session) continue;
 
     const shared = Object.keys(p.lastModelUsage).filter(model => session.metrics.tokensByModel[model]);

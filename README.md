@@ -22,7 +22,7 @@ Built for anyone using [Claude Code](https://docs.anthropic.com/en/docs/claude-c
 
 ## Prerequisites
 
-- **Node.js** v24+ (LTS)
+- **Node.js** 24.15 or later (LTS)
 - **Claude Code CLI** installed and configured (this reads Claude Code's local data files)
 - A supported terminal emulator (optional, for the session resume/launch feature): Ghostty, Alacritty, Kitty, COSMIC Terminal, or Zed
 
@@ -90,6 +90,12 @@ Each session file is a sequence of JSON lines containing user messages, assistan
 - **Turn count** -- number of assistant responses
 
 Claude Code writes one line per content block and copies earlier messages into resumed sessions, so usage is counted once per API message.
+
+### Session Index
+
+Parsed sessions are kept in `session-index.db`, a SQLite file in the repository root (gitignored, readable only by you). When the server starts, and each time the page loads, only new and changed transcripts are read. The first start reads all of them, which can take a while with a long history.
+
+The index is a cache. Delete it whenever you like: stop the server, remove `session-index.db`, `session-index.db-wal` and `session-index.db-shm`, and the next start builds it again from the transcripts. WIP marks and edited summaries are in `session-state.json` and prices in `pricing-history.json`, so nothing is lost. The server also rebuilds the index by itself when the file is damaged or the code that fills it changes.
 
 ### Checking the counts
 
@@ -186,7 +192,6 @@ All endpoints return JSON.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/projects` | List all discovered projects with aggregate stats |
-| `GET` | `/api/projects/:path/sessions` | Sessions for a specific project |
 | `GET` | `/api/sessions` | One page of sessions, as `{ total, rows }`. Takes the scope parameters plus `q`, `status=wip`, `sort`, `dir`, `offset` and `limit` (default 100, at most 500) |
 | `GET` | `/api/sessions/:id` | Detailed session metrics |
 | `GET` | `/api/stats` | Global aggregate statistics |
@@ -204,7 +209,8 @@ All endpoints return JSON.
 
 ## Tech Stack
 
-- **Server:** Node.js 24 LTS + Express
+- **Server:** Node.js 24 LTS (24.15 or later) + Express
+- **Storage:** SQLite, through Node's built-in `node:sqlite`
 - **Frontend:** React 19 (via esm.sh CDN, no build step)
 - **File watching:** Chokidar
 - **Styling:** Custom CSS with IBM Plex Mono

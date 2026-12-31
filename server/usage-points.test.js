@@ -1,23 +1,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRange } = require('./timerange');
-const { dailyUsage, usagePoints } = require('./usage-points');
+const { monthlyRows, usagePoints } = require('./usage-points');
 
 const DAY_MS = 86_400_000;
 const NO_RANGE = parseRange({});
-
-function session(timestamp, tokensByModel, { cost = 1, durationMs = 1000 } = {}) {
-  const sum = (kind) => Object.values(tokensByModel).reduce((n, t) => n + t[kind], 0);
-  return {
-    firstTimestamp: Date.parse(timestamp),
-    metrics: {
-      totalInputTokens: sum('input'), totalOutputTokens: sum('output'),
-      totalCacheReadTokens: sum('cacheRead'), totalCacheWriteTokens: sum('cacheWrite'),
-      totalCost: cost, totalDurationMs: durationMs, tokensByModel,
-    },
-  };
-}
-const tokens = (input, output = 0, cacheRead = 0, cacheWrite = 0) => ({ input, output, cacheRead, cacheWrite });
 
 /** `count` consecutive days of usage from `first`, no two alike. */
 function days(first, count) {
@@ -33,35 +20,20 @@ const unitOver = (from, to) => usagePoints([], parseRange({ from, to }), Date.pa
 /** Points for `usage` as they would be plotted on its last day. */
 const pointsOn = (usage, range = NO_RANGE) => usagePoints(usage, range, Date.parse(usage.at(-1).date));
 
-describe('dailyUsage', () => {
-  it('sums the sessions that started on each UTC day, oldest day first', () => {
-    const usage = dailyUsage([
-      session('2026-12-02T00:00:00Z', { opus: tokens(1) }),
-      session('2026-12-01T00:00:00Z', { opus: tokens(1, 2, 3, 4), haiku: tokens(5) }, { cost: 2, durationMs: 10 }),
-      session('2026-12-01T23:59:59Z', { opus: tokens(10) }, { cost: 3, durationMs: 20 }),
+describe('monthlyRows', () => {
+  it('sums the days of each month, without their models', () => {
+    const day = (date, tokens, cost, sessions, durationMs) => ({ date, tokens, cost, sessions, durationMs, models: { opus: tokens } });
+    assert.deepEqual(monthlyRows([
+      day('2025-12-31', 5, 1, 1, 10), day('2026-01-01', 7, 2, 2, 20), day('2026-01-31', 8, 3, 1, 30), day('2026-03-01', 1, 1, 1, 1)
+    ]), [
+      { month: '2025-12', tokens: 5, cost: 1, sessions: 1, durationMs: 10 },
+      { month: '2026-01', tokens: 15, cost: 5, sessions: 3, durationMs: 50 },
+      { month: '2026-03', tokens: 1, cost: 1, sessions: 1, durationMs: 1 }
     ]);
-    assert.deepEqual(usage, [
-      { date: '2026-12-01', tokens: 25, cost: 5, sessions: 2, durationMs: 30, models: { opus: 20, haiku: 5 } },
-      { date: '2026-12-02', tokens: 1, cost: 1, sessions: 1, durationMs: 1000, models: { opus: 1 } },
-    ]);
   });
 
-  it('dates each session by its day in the viewer time zone', () => {
-    const sessions = [
-      session('2026-12-30T00:36:00Z', { opus: tokens(1) }),
-      session('2026-12-30T02:02:00Z', { opus: tokens(2) }),
-    ];
-    assert.deepEqual(dailyUsage(sessions, 'America/Los_Angeles').map((d) => [d.date, d.tokens]), [['2026-12-29', 3]]);
-  });
-
-  it('leaves out sessions without a start time', () => {
-    assert.deepEqual(dailyUsage([{ ...session('2026-12-01T00:00:00Z', {}), firstTimestamp: null }]), []);
-  });
-
-  it('counts a model named after a built-in object property like any other', () => {
-    const start = '2026-12-01T00:00:00Z';
-    const [day] = dailyUsage([session(start, { constructor: tokens(3) }), session(start, { constructor: tokens(4) })]);
-    assert.deepEqual(day.models, { constructor: 7 });
+  it('is empty without usage', () => {
+    assert.deepEqual(monthlyRows([]), []);
   });
 });
 
