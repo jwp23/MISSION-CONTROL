@@ -75,7 +75,10 @@ function recalculateBatch(db, afterId, inProgress) {
   });
 }
 
-/** Recalculate costs if the index was priced with other prices. Returns whether it was. */
+/**
+ * Recalculate costs if the index was priced with other prices. Returns whether
+ * every cost now is at these: not when another server put a stop to it.
+ */
 async function updateCosts(db, fingerprint) {
   // Matches no prices, so an interrupted recalculation starts over
   const inProgress = `recalculating ${crypto.randomUUID()}`;
@@ -88,12 +91,13 @@ async function updateCosts(db, fingerprint) {
   if (!outdated) return false;
 
   await recalculateCosts(db, inProgress);
-  transaction(db, () => {
+  return transaction(db, () => {
     // Set last: another server may have derived sessions, and cleared it, part way
     setMeta(db, 'derive_all', '1');
-    if (getMeta(db, 'priceFingerprint') === inProgress) setMeta(db, 'priceFingerprint', fingerprint);
+    if (getMeta(db, 'priceFingerprint') !== inProgress) return false;
+    setMeta(db, 'priceFingerprint', fingerprint);
+    return true;
   });
-  return true;
 }
 
 // --- Transcripts ---
@@ -144,10 +148,13 @@ function storeReadable(db, listing, facts) {
   }
 }
 
-function deleteFile(db, id) {
-  // SQLite can give the id to another file, which must not inherit the messages
-  db.prepare('DELETE FROM messages WHERE file_id = ?').run(id);
-  db.prepare('DELETE FROM files WHERE id = ?').run(id);
+// Files are changed by path: since an id was read, another server can have
+// deleted the file, and SQLite given the id to another one
+
+function deleteFile(db, filePath) {
+  // The next file with this id must not inherit the messages
+  db.prepare('DELETE FROM messages WHERE file_id = (SELECT id FROM files WHERE path = ?)').run(filePath);
+  db.prepare('DELETE FROM files WHERE path = ?').run(filePath);
 }
 
 /** What the source says about a transcript, which can change while the file does not. */
@@ -157,9 +164,9 @@ const sourceDetails = ({ machine, kind, encodedPath, cowork }) =>
 const storedSourceDetails = (file) =>
   [file.machine, file.kind, file.encoded_path, file.cowork_title, file.cowork_folder];
 
-function setSourceDetails(db, id, listing) {
-  db.prepare('UPDATE files SET machine = ?, kind = ?, encoded_path = ?, cowork_title = ?, cowork_folder = ? WHERE id = ?')
-    .run(...sourceDetails(listing), id);
+function setSourceDetails(db, listing) {
+  db.prepare('UPDATE files SET machine = ?, kind = ?, encoded_path = ?, cowork_title = ?, cowork_folder = ? WHERE path = ?')
+    .run(...sourceDetails(listing), listing.path);
 }
 
 /**
@@ -167,7 +174,7 @@ function setSourceDetails(db, id, listing) {
  * and the files to read. A stored file that `unreadable` hides is left as it is.
  */
 function findChanges(db, listings, unreadable) {
-  const stored = new Map(db.prepare(`SELECT id, path, main_path, machine, kind, encoded_path, cowork_title, cowork_folder,
+  const stored = new Map(db.prepare(`SELECT path, main_path, machine, kind, encoded_path, cowork_title, cowork_folder,
     mtime_ms, size FROM files`).all().map((file) => [file.path, file]));
   const toRead = new Map();
   const changes = [];
@@ -178,12 +185,12 @@ function findChanges(db, listings, unreadable) {
     if (file?.mtime_ms !== listing.mtimeMs || file.size !== listing.size) {
       toRead.set(listing.path, listing);
     } else if (sourceDetails(listing).some((value, i) => value !== storedSourceDetails(file)[i])) {
-      changes.push({ mainPath: file.main_path, write: () => setSourceDetails(db, file.id, listing) });
+      changes.push({ mainPath: file.main_path, write: () => setSourceDetails(db, listing) });
     }
   }
   const gone = Array.from(stored.values()).filter((file) => !unreadable.hides(file.path));
-  for (const { id, main_path: mainPath } of gone) {
-    changes.push({ mainPath, write: () => deleteFile(db, id) });
+  for (const { path: filePath, main_path: mainPath } of gone) {
+    changes.push({ mainPath, write: () => deleteFile(db, filePath) });
   }
   return { toRead, changes, removed: gone.length };
 }
@@ -297,9 +304,10 @@ async function runRefresh(db, { built, sources, localMachine, parseOptions, unre
  * Bring the index up to date with its sources, as sources.resolveSources gives
  * them. Sessions keep their previous rows until the last step replaces them in
  * one transaction. Only one refresh may run at a time in a process.
- * `parsed` counts the transcripts read, and `rebuilt` says that every session
- * was derived again. parseOptions are those of parseFiles. The paths that may not
- * be read are noted in `unreadable`; what the index holds of them stays.
+ * `parsed` counts the transcripts read, `repriced` says that every cost was
+ * recalculated, and `rebuilt` that every session was derived again. parseOptions
+ * are those of parseFiles. The paths that may not be read are noted in
+ * `unreadable`; what the index holds of them stays.
  */
 async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {}, unreadable = trackUnreadable() }) {
   const built = getMeta(db, 'built') === '1';

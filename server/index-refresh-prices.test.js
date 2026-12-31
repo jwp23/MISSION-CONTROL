@@ -8,7 +8,7 @@ const pricing = require('./pricing');
 const { getMeta, setMeta } = require('./session-index');
 const { deriveSessions } = require('./index-derive');
 const { rowOf, appendLine, refresh, setUpIndexes } = require('./index-harness');
-const { SONNET, LOCAL, user, reply, beside, session, sourcesOnDisk } = require('./transcript-tree');
+const { SONNET, LOCAL, user, reply, beside, session, coworkMeta, coworkSession, sourcesOnDisk } = require('./transcript-tree');
 
 const { openAt, builtIndex, assertLikeNewBuild } = setUpIndexes();
 
@@ -106,7 +106,7 @@ describe('two servers with different prices sharing an index file', () => {
 
     const job = refresh(mine);
     setMeta(theirs.db, 'priceFingerprint', 'of the other server');
-    await job;
+    assert.equal((await job).repriced, false);
 
     // The rest would otherwise be at one server's prices and named as the other's
     assert.equal(costOfLast(), before);
@@ -148,5 +148,53 @@ describe('two servers with different prices sharing an index file', () => {
     await refresh(mine);
 
     await assertLikeNewBuild(mine);
+  });
+});
+
+describe('two servers changing the same files', () => {
+  // More than one batch writes, so the other server gets a turn before the last
+  const COUNT = 201;
+  const newer = '/given/the/same/id.jsonl';
+  const row = ({ db }) => ({ ...db.prepare('SELECT id, machine, cowork_title FROM files WHERE path = ?').get(newer) });
+
+  /**
+   * Refresh, and after the first batch have the other server replace a file that
+   * is still to be changed, one of those `waiting`, by another with the same id.
+   * Returns the id.
+   */
+  async function refreshDuringReplacement(index, waiting) {
+    const other = openAt(beside('index.db'));
+    const job = refresh(index);
+    await new Promise(setImmediate);
+    const left = other.db.prepare(`SELECT id FROM files WHERE ${waiting}`).all();
+    assert.ok(left.length > 0 && left.length < COUNT, `${left.length} files are left`);
+    const { id } = left.at(-1);
+    other.db.prepare('DELETE FROM files WHERE id = ?').run(id);
+    other.db.prepare("INSERT INTO files (id, path, machine, kind, mtime_ms, size) VALUES (?, ?, 'theirs', 'claude', 1, 100)").run(id, newer);
+    await job;
+    return id;
+  }
+
+  it('deletes no file that was given the id of one that is gone', async () => {
+    const files = Array.from({ length: COUNT }, (_, i) => session(`s${i}`, [user(`s${i}`, 0), reply(`m${i}`, 1)]));
+    const index = openAt(beside('index.db'));
+    await refresh(index);
+    for (const file of files) fs.rmSync(file);
+
+    const id = await refreshDuringReplacement(index, 'true');
+
+    assert.equal(row(index).id, id);
+  });
+
+  it('gives no file the details of one that had its id', async () => {
+    const ids = Array.from({ length: COUNT }, (_, i) => String(i).padStart(8, '0'));
+    for (const id of ids) coworkSession(id, { title: 'Before' }, [user(id, 0), reply(`m${id}`, 1)]);
+    const index = openAt(beside('index.db'));
+    await refresh(index);
+    for (const id of ids) coworkMeta(id, { title: 'After' });
+
+    const id = await refreshDuringReplacement(index, "cowork_title = 'Before'");
+
+    assert.deepEqual(row(index), { id, machine: 'theirs', cowork_title: null });
   });
 });
