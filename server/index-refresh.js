@@ -203,15 +203,6 @@ async function updateFiles(db, listings, { fingerprint, parseOptions }) {
 
 // --- History ---
 
-async function readHistory(historyPath) {
-  try {
-    return await buildHistoryIndex(historyPath);
-  } catch (err) {
-    console.error(`Error reading ${historyPath}: ${err.message}`);
-    return {};
-  }
-}
-
 const textOrEmpty = (value) => (typeof value === 'string' ? value : '');
 
 /** Replace a machine's history rows, marking the sessions whose text is different. */
@@ -236,7 +227,11 @@ function replaceHistory(db, machine, entries) {
 /** The version of history.jsonl that each machine's rows come from. */
 const readHistoryVersions = (db) => new Map(JSON.parse(getMeta(db, 'historyVersions') ?? '[]'));
 
-/** Re-read each history.jsonl that is not the version last read, and forget those of machines that are gone. */
+/**
+ * Re-read each history.jsonl that is not the version last read, and forget those
+ * of machines that are gone. One that cannot be read is logged, and leaves the
+ * rows and version of its machine as they are, so the next refresh tries again.
+ */
 async function updateHistory(db, sources) {
   const versions = readHistoryVersions(db);
   const replace = (machine, version, entries) => transaction(db, () => {
@@ -254,10 +249,17 @@ async function updateHistory(db, sources) {
   }
   for (const { machine, projectsDir } of present) {
     const historyPath = path.join(path.dirname(projectsDir), 'history.jsonl');
-    const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
-    const version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
-    if (versions.get(machine) === version) continue;
-    replace(machine, version, await readHistory(historyPath));
+    let version, entries;
+    try {
+      const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
+      version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
+      if (versions.get(machine) === version) continue;
+      entries = stat ? await buildHistoryIndex(historyPath) : {};
+    } catch (err) {
+      console.error(`Error reading ${historyPath}: ${err.message}`);
+      continue;
+    }
+    replace(machine, version, entries);
   }
 }
 

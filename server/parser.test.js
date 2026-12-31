@@ -205,9 +205,8 @@ test('buildHistoryIndex: first entry wins, malformed skipped, fields defaulted',
   });
 });
 
-test('buildHistoryIndex: missing file returns empty index', async () => {
-  const idx = await buildHistoryIndex(path.join(tmpDir, 'nope.jsonl'));
-  assert.deepStrictEqual(idx, {});
+test('buildHistoryIndex: missing file is an error, not an empty index', async () => {
+  await assert.rejects(buildHistoryIndex(path.join(tmpDir, 'nope.jsonl')), { code: 'ENOENT' });
 });
 
 test('cwd capture: records the first cwd and ignores later ones', async () => {

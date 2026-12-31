@@ -321,12 +321,11 @@ function buildSummary(userMessages, toolsUsed, filesModified, commandsRun) {
 }
 
 /**
- * Parse history.jsonl and build sessionId -> first display text index
+ * Parse history.jsonl and build sessionId -> first display text index.
+ * Rejects when the file cannot be read, so that is never taken for an empty one.
  */
 async function buildHistoryIndex(historyPath) {
   const index = {}; // sessionId -> { display, timestamp, project }
-
-  if (!fs.existsSync(historyPath)) return index;
 
   const fileStream = fs.createReadStream(historyPath);
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });

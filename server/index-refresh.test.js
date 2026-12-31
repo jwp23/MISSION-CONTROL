@@ -347,6 +347,11 @@ describe('Cowork sessions', () => {
 
 describe('history text', () => {
   const summaries = (index, files) => files.map((file) => rowOf(index, file).summary);
+  let historyFile;
+
+  beforeEach(() => {
+    historyFile = path.join(machineDir(LOCAL), 'history.jsonl');
+  });
 
   it('reaches the sessions of its machine when it is added, changed or removed', async () => {
     const files = ['a', 'b'].map((id) => session(id, [user(id, 0, 'Short goal')]));
@@ -363,7 +368,7 @@ describe('history text', () => {
     assert.deepEqual(summaries(index, files), ['Another text for a', 'A longer text for b']);
     await assertLikeNewBuild(index);
 
-    fs.rmSync(path.join(machineDir(LOCAL), 'history.jsonl'));
+    fs.rmSync(historyFile);
     await refresh(index);
     assert.deepEqual(summaries(index, files), ['Short goal', 'Short goal']);
     await assertLikeNewBuild(index);
@@ -381,22 +386,125 @@ describe('history text', () => {
     assert.deepEqual(summaries(index, [a, b]), ['untouched', 'A longer text for b']);
   });
 
-  it('is left out, logging one line, while the file cannot be read', async () => {
+  it('is left out of a first build while the file cannot be read, and read once it can be', async () => {
     const a = session('a', [user('a', 0, 'Short goal')]);
     writeHistory([['a', 'A longer text for a']]);
-    fs.chmodSync(path.join(machineDir(LOCAL), 'history.jsonl'), 0);
+    fs.chmodSync(historyFile, 0);
 
     const index = await builtIndex();
     await refresh(index);
 
     assert.deepEqual(summaries(index, [a]), ['Short goal']);
+    assert.equal(logged().length, 2);
+    for (const line of logged()) assert.match(line, /^Error reading .*history\.jsonl: EACCES/);
+
+    fs.chmodSync(historyFile, 0o600);
+    await refresh(index);
+    assert.deepEqual(summaries(index, [a]), ['A longer text for a']);
+    assert.equal(logged().length, 2);
+    await assertLikeNewBuild(index);
+  });
+
+  /** Ways for a changed history.jsonl to be out of reach. Each returns how to undo it. */
+  const obstacles = {
+    'may not be opened': ['EACCES', () => {
+      fs.chmodSync(historyFile, 0);
+      return () => fs.chmodSync(historyFile, 0o600);
+    }],
+    'is a folder': ['EISDIR', () => {
+      fs.renameSync(historyFile, beside('away'));
+      fs.mkdirSync(historyFile);
+      return () => {
+        fs.rmdirSync(historyFile);
+        fs.renameSync(beside('away'), historyFile);
+      };
+    }],
+    'is a link to itself': ['ELOOP', () => {
+      fs.renameSync(historyFile, beside('away'));
+      fs.symlinkSync(historyFile, historyFile);
+      return () => {
+        fs.unlinkSync(historyFile);
+        fs.renameSync(beside('away'), historyFile);
+      };
+    }],
+    'is a link into a folder that may not be entered': ['EACCES', () => {
+      fs.mkdirSync(beside('locked'));
+      fs.renameSync(historyFile, beside('locked/history.jsonl'));
+      fs.symlinkSync(beside('locked/history.jsonl'), historyFile);
+      fs.chmodSync(beside('locked'), 0);
+      return () => fs.chmodSync(beside('locked'), 0o700);
+    }]
+  };
+
+  for (const [obstacle, [code, obstruct]] of Object.entries(obstacles)) {
+    it(`is kept, and the rest refreshed, while the file ${obstacle}`, async () => {
+      const a = session('a', [user('a', 0, 'Short goal'), reply('m1', 1)]);
+      const elsewhere = session('b', [user('b', 0, 'Short goal')], { machine: 'laptop' });
+      writeHistory([['a', 'A longer text for a'], ['gone', 'No transcript has this id']]);
+      const index = await builtIndex();
+      const known = content(index).history;
+
+      writeHistory([['a', 'Another, longer text for a']]);
+      const restore = obstruct();
+      try {
+        appendLine(a, reply('m2', 2));
+        writeHistory([['b', 'A longer text for b']], 'laptop');
+        await refresh(index);
+        await refresh(index);
+
+        assert.deepEqual(content(index).history.filter((row) => row.machine === LOCAL), known);
+        assert.deepEqual(summaries(index, [a, elsewhere]), ['A longer text for a', 'A longer text for b']);
+        assert.equal(rowOf(index, a).output, 200);
+        assert.equal(logged().length, 2);
+        for (const line of logged()) assert.ok(line.startsWith(`Error reading ${historyFile}: ${code}`), line);
+      } finally {
+        restore();
+      }
+
+      await refresh(index);
+      assert.deepEqual(summaries(index, [a]), ['Another, longer text for a']);
+      assert.equal(logged().length, 2);
+      await assertLikeNewBuild(index);
+    });
+  }
+
+  it('comes back with a file that vanished after it was examined', async () => {
+    const a = session('a', [user('a', 0, 'Short goal')]);
+    writeHistory([['a', 'A longer text for a']]);
+    const index = await builtIndex();
+    writeHistory([['a', 'Another, longer text for a']]);
+    const { statSync } = fs;
+    const examine = mock.method(fs, 'statSync', (file, options) => {
+      const stat = statSync(file, options);
+      if (file === historyFile) fs.renameSync(historyFile, beside('away'));
+      return stat;
+    });
+
+    await refresh(index);
+    examine.mock.restore();
+    assert.deepEqual(summaries(index, [a]), ['A longer text for a']);
     assert.equal(logged().length, 1);
-    assert.match(logged()[0], /history\.jsonl.*EACCES/);
+    assert.ok(logged()[0].startsWith(`Error reading ${historyFile}: ENOENT`), logged()[0]);
+
+    fs.renameSync(beside('away'), historyFile);
+    await refresh(index);
+    assert.deepEqual(summaries(index, [a]), ['Another, longer text for a']);
+    await assertLikeNewBuild(index);
+  });
+
+  it('that the database refuses fails the refresh', async () => {
+    session('a', [user('a', 0, 'Short goal')]);
+    const index = await builtIndex();
+    index.db.exec("CREATE TRIGGER refuse BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'refused by a rule'); END");
+    writeHistory([['a', 'A longer text for a']]);
+
+    await assert.rejects(refresh(index), /refused by a rule/);
+    assert.deepEqual(logged(), []);
   });
 
   it('that is not text is ignored, as is a time too large to store', async () => {
     const a = session('a', [user('a', 0, 'Short goal')]);
-    write(path.join(machineDir(LOCAL), 'history.jsonl'), [{ sessionId: 'a', display: { not: 'text' }, timestamp: 1e17 }]);
+    write(historyFile, [{ sessionId: 'a', display: { not: 'text' }, timestamp: 1e17 }]);
 
     const index = await builtIndex();
 

@@ -166,6 +166,11 @@ or is a link to nothing, is left out. A link to itself, or a file where a folder
 belongs, is logged and left out. Subagent files whose main session file is
 missing are not counted.
 
+A `history.jsonl` that cannot be examined, or that changed and cannot be read, is
+logged, keeps the rows already stored for its machine, and is retried at every
+refresh. The rest of the refresh goes on. One that is gone takes its rows with
+it.
+
 No transcript can stop a refresh by what it holds. A token count or duration
 that is not a plausible number counts as 0, and a time outside 2000 to 2099 as
 missing. Totals of a session stop at 2^53 - 1, the largest integer that can be
