@@ -31,6 +31,8 @@ venv/
 
 # Runtime state
 session-state.json*
+session-index.db-wal
+session-index.db-shm
 pricing-history.json
 
 # Local config (copy config.example.json to config.json and customize)

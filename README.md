@@ -204,7 +204,7 @@ All endpoints return JSON.
 
 ## Tech Stack
 
-- **Server:** Node.js 24 LTS + Express
+- **Server:** Node.js 24 LTS (24.15 or later) + Express
 - **Frontend:** React 19 (via esm.sh CDN, no build step)
 - **File watching:** Chokidar
 - **Styling:** Custom CSS with IBM Plex Mono

@@ -10,7 +10,7 @@
     "reconcile": "node server/reconcile.js"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.15.0"
   },
   "dependencies": {
     "chokidar": "^3.6.0",

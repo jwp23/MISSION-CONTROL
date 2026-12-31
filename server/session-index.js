@@ -1,0 +1,263 @@
+/**
+ * The session index: a disposable SQLite copy of what the transcripts say
+ * (ADR-004). Anything wrong with the file is answered by building it again, and
+ * a file that cannot be used at all by keeping the index in memory, so opening
+ * it never stops the server.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const INDEX_PATH = path.join(__dirname, '..', 'session-index.db');
+const MEMORY = ':memory:';
+const BUSY_TIMEOUT_MS = 5000;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+// The code that decides what the index holds
+const CODE_FILES = ['parser.js', 'cost.js', 'pricing.js', 'message-tally.js', 'project-key.js',
+  'scanner.js', 'session-index.js', 'index-refresh.js', 'index-derive.js'];
+
+// files and messages are the parsed facts; queries read only sessions,
+// session_models and history, which are derived from them or from history.jsonl
+const SCHEMA = `
+  CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  CREATE TABLE files (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    parent_path TEXT,            -- main transcript of a subagent file
+    machine TEXT,
+    kind TEXT NOT NULL,          -- kind of source
+    encoded_path TEXT,           -- project folder name under the source
+    cowork_title TEXT,
+    cowork_folder TEXT,
+    mtime_ms REAL NOT NULL,
+    size INTEGER NOT NULL,
+    session_id TEXT,
+    session_name TEXT,
+    cwd TEXT,
+    project_key TEXT,
+    first_ts INTEGER,
+    last_ts INTEGER,
+    summary TEXT,
+    user_messages INTEGER,
+    duration_ms INTEGER,
+    models TEXT,                 -- JSON array
+    parsed_ok INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX files_session ON files (session_id);
+
+  CREATE TABLE messages (
+    file_id INTEGER NOT NULL,
+    key TEXT NOT NULL,           -- '#<file id>:<position>' for a message without an id
+    model TEXT NOT NULL,
+    ts INTEGER,
+    synthetic INTEGER NOT NULL,
+    tool_calls INTEGER NOT NULL,
+    input INTEGER,               -- token counts and cost are NULL without usage
+    output INTEGER,
+    cache_read INTEGER,
+    cache_write INTEGER,
+    cache_write_1h INTEGER,
+    cost REAL,
+    PRIMARY KEY (file_id, key)
+  );
+  CREATE INDEX messages_key ON messages (key);
+
+  -- Main transcripts whose session row must be rebuilt
+  CREATE TABLE dirty_sessions (path TEXT PRIMARY KEY);
+
+  -- One row per main transcript, winners and copies alike
+  CREATE TABLE sessions (
+    id INTEGER PRIMARY KEY,      -- files.id of the main transcript
+    path TEXT NOT NULL UNIQUE,
+    session_id TEXT,
+    machine TEXT,
+    source TEXT,
+    encoded_path TEXT,
+    session_name TEXT,
+    summary TEXT,
+    cwd TEXT,
+    project_key TEXT,
+    project_name TEXT,
+    first_ts INTEGER,
+    last_ts INTEGER,
+    models TEXT NOT NULL,        -- JSON array, in the order first used
+    primary_model TEXT NOT NULL,
+    mtime_ms REAL NOT NULL,
+    size INTEGER NOT NULL,
+    input INTEGER NOT NULL,      -- totals include subagents, except duration_ms
+    output INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cost REAL NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    turn_count INTEGER NOT NULL,
+    tool_calls INTEGER NOT NULL,
+    message_count INTEGER NOT NULL,
+    subagent_count INTEGER,      -- NULL without subagents, as is their duration
+    subagent_duration_ms INTEGER,
+    shadowed_by INTEGER          -- sessions.id of the winner, for a losing copy
+  );
+  CREATE INDEX sessions_session ON sessions (session_id);
+
+  -- A model has token totals if any is non-zero, and a subagent count of its own
+  CREATE TABLE session_models (
+    session INTEGER NOT NULL,    -- sessions.id
+    model TEXT NOT NULL,
+    input INTEGER NOT NULL DEFAULT 0,
+    output INTEGER NOT NULL DEFAULT 0,
+    cache_read INTEGER NOT NULL DEFAULT 0,
+    cache_write INTEGER NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    sub_input INTEGER NOT NULL DEFAULT 0,
+    sub_output INTEGER NOT NULL DEFAULT 0,
+    sub_cache_read INTEGER NOT NULL DEFAULT 0,
+    sub_cache_write INTEGER NOT NULL DEFAULT 0,
+    sub_cost REAL NOT NULL DEFAULT 0,
+    sub_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session, model)
+  );
+
+  CREATE TABLE history (
+    session_id TEXT NOT NULL,
+    machine TEXT,
+    display TEXT NOT NULL,
+    ts INTEGER,
+    project TEXT NOT NULL
+  );
+  CREATE INDEX history_session ON history (session_id);
+`;
+
+/** The file is a database, but not one this code can carry on with. */
+class UnusableIndexError extends Error {}
+
+/** A hash of the source files that decide the index's content. */
+function currentCodeFingerprint(dir = __dirname) {
+  const hash = crypto.createHash('sha256');
+  for (const name of CODE_FILES) {
+    const file = path.join(dir, name);
+    if (fs.existsSync(file)) hash.update(`${name}\0`).update(fs.readFileSync(file)).update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function getMeta(db, key) {
+  return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null;
+}
+
+function setMeta(db, key, value) {
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+    .run(key, value);
+}
+
+/**
+ * Run synchronous writes as one transaction. The write lock is taken at the
+ * start, where the busy timeout waits for it; a transaction that reads first
+ * and writes later fails at once if another writer got in between.
+ */
+function transaction(db, work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    // SQLite has already rolled back after some errors
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function hasTable(db, name = null) {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = coalesce(?, name)")
+    .get(name) !== undefined;
+}
+
+/** Create the tables in an empty database; refuse one that other code filled. */
+function prepareSchema(db, codeFingerprint) {
+  if (!hasTable(db)) {
+    transaction(db, () => {
+      // Another server may have created them while this one waited for the lock
+      if (hasTable(db)) return;
+      db.exec(SCHEMA);
+      setMeta(db, 'codeFingerprint', codeFingerprint);
+    });
+  }
+  if (!hasTable(db, 'meta') || getMeta(db, 'codeFingerprint') !== codeFingerprint) {
+    throw new UnusableIndexError('was built by different code');
+  }
+}
+
+function connect(indexPath, codeFingerprint) {
+  const db = new DatabaseSync(indexPath, { timeout: BUSY_TIMEOUT_MS });
+  try {
+    db.exec('PRAGMA journal_mode = WAL');
+    if (db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') {
+      throw new UnusableIndexError('failed its integrity check');
+    }
+    prepareSchema(db, codeFingerprint);
+    return db;
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+/** Whether the file itself is at fault. A busy or locked index is not. */
+function isUnusable(err) {
+  // The low byte of an extended result code is the primary code
+  return err instanceof UnusableIndexError || [SQLITE_CORRUPT, SQLITE_NOTADB].includes(err.errcode & 0xff);
+}
+
+/**
+ * Create a missing file, and keep it readable by its owner only; SQLite gives
+ * the -wal and -shm files the same mode. An existing file is not opened here:
+ * closing any descriptor of it would drop the locks this process holds on it.
+ */
+function makePrivate(indexPath) {
+  try {
+    fs.closeSync(fs.openSync(indexPath, 'wx', 0o600));
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+  }
+  fs.chmodSync(indexPath, 0o600);
+}
+
+function openFile(indexPath, codeFingerprint) {
+  makePrivate(indexPath);
+  try {
+    return connect(indexPath, codeFingerprint);
+  } catch (err) {
+    if (!isUnusable(err)) throw err;
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(indexPath + suffix, { force: true });
+    console.warn(`session-index: ${indexPath} is unusable (${err.message}), rebuilding it`);
+    makePrivate(indexPath);
+    return connect(indexPath, codeFingerprint);
+  }
+}
+
+function openDatabase(indexPath, codeFingerprint) {
+  if (indexPath === MEMORY) return connect(MEMORY, codeFingerprint);
+  try {
+    return openFile(indexPath, codeFingerprint);
+  } catch (err) {
+    console.warn(`session-index: cannot use ${indexPath} (${err.message}), keeping the index in memory`);
+    return connect(MEMORY, codeFingerprint);
+  }
+}
+
+/** Open the index, building its tables as needed. `isEmpty` says it holds no files yet. */
+function openIndex({ path: indexPath = INDEX_PATH, codeFingerprint = currentCodeFingerprint() } = {}) {
+  const db = openDatabase(indexPath, codeFingerprint);
+  return {
+    db,
+    isEmpty: db.prepare('SELECT 1 FROM files LIMIT 1').get() === undefined,
+    close: () => db.close()
+  };
+}
+
+module.exports = { openIndex, getMeta, setMeta, transaction, currentCodeFingerprint };
