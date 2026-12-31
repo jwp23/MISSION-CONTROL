@@ -95,6 +95,8 @@ Claude Code writes one line per content block and copies earlier messages into r
 
 Parsed sessions are kept in `session-index.db`, a SQLite file in the repository root (gitignored, readable only by you). When the server starts, and each time the page loads, only new and changed transcripts are read. The first start reads all of them, which can take a while with a long history.
 
+If a transcript folder, a transcript or a `history.jsonl` may not be read for lack of permission, the sessions already in the index stay, everything else is refreshed, and the dashboard names the path in a notice until access is restored.
+
 The index is a cache. Delete it whenever you like: stop the server, remove `session-index.db`, `session-index.db-wal` and `session-index.db-shm`, and the next start builds it again from the transcripts. WIP marks and edited summaries are in `session-state.json` and prices in `pricing-history.json`, so nothing is lost. The server also rebuilds the index by itself when the file is damaged or the code that fills it changes.
 
 ### Checking the counts
@@ -199,6 +201,7 @@ All endpoints return JSON.
 | `GET` | `/api/monthly-stats` | Monthly token/cost breakdown (filterable by project) |
 | `GET` | `/api/machines` | Per-machine totals; `[]` when there is a single source |
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |
+| `GET` | `/api/unreadable` | Paths the last refresh had no permission to read; `[]` when healthy |
 | `GET` | `/api/active` | Currently running Claude Code sessions |
 | `GET` | `/api/wip` | Sessions marked as WIP, with each one's `projectKey` and `machine` |
 | `GET` | `/api/config` | Current configuration |

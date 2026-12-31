@@ -56,6 +56,11 @@ Cowork transcripts are read live from the Desktop app's directory.
    emit `{ machine: m, projectsDir }`.
 4. On any failure — missing keys, wrong type, path outside home, parse error,
    missing mirror, no machine folders — log one line and return the fallback.
+   The exception is a mirror or config that may not be read for lack of
+   permission: then no Claude Code source is returned, and the index keeps what
+   it holds (see `session-index.md`, "Refreshing"). The fallback would replace
+   the sessions of every machine with this one's. A machine folder that may not
+   be read stays in the list for the same reason.
 
 Fallback and no-downlink: `[{ machine: null, projectsDir: ~/.claude/projects }]`.
 

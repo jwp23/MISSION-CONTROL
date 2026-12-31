@@ -19,6 +19,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Added
 
+- A dismissable notice names the paths the server has no permission to read. Their sessions stay as last read, and everything else is refreshed.
 - Multi-machine sessions via the agent-downlink mirror: machine picker, Machine column, By Machine rollup, `$/Bead (this machine)`.
 - Claude Desktop Cowork sessions (macOS) are read from `~/Library/Application Support/Claude/local-agent-mode-sessions` as a second source: tokens and cost count toward totals, the session title is the name, the first attached folder is the project (else `(cowork)`), rows carry a `COWORK` tag and no LAUNCH button (ADR-003).
 - Top bar shows Claude plan usage (five-hour and seven-day limits) from Claude Desktop's `plan-usage-history.json`; hidden when the app has recorded nothing.
