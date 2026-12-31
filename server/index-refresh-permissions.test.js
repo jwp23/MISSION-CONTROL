@@ -179,6 +179,28 @@ describe('without permission to read', () => {
     assert.deepEqual([rowOf(index, a)?.summary, rowOf(index, gone), rowOf(index, kept)?.machine], [TEXT, undefined, LOCAL]);
   });
 
+  it('to a main transcript that is a link, keeps and follows its subagents', async () => {
+    const a = session('a', [user('a', 0), reply('m1', 1)]);
+    const agent = subagent(a, 'agent-1', [reply('m2', 2)]);
+    fs.mkdirSync(beside('locked'));
+    fs.renameSync(a, beside('locked/a.jsonl'));
+    fs.symlinkSync(beside('locked/a.jsonl'), a);
+    const index = await builtIndex();
+    assert.equal(rowOf(index, a).output, 200);
+    fs.chmodSync(beside('locked'), 0);
+    try {
+      assert.deepEqual(await refreshAndTrack(index), [a]);
+      assert.equal(content(index).files.length, 2);
+      appendLine(agent, reply('m3', 3));
+      await refresh(index);
+      assert.equal(rowOf(index, a).output, 300);
+    } finally {
+      fs.chmodSync(beside('locked'), 0o700);
+    }
+    await refresh(index);
+    await assertLikeNewBuild(index);
+  });
+
   it('keeps what was read of a source that is not in the list for that reason', async () => {
     const a = session('a', [user('a', 0, 'Short goal'), reply('m1', 1)]);
     writeHistory([['a', TEXT]]);

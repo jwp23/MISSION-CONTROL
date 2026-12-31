@@ -48,21 +48,22 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
     if (!entry.endsWith('.jsonl')) continue;
     const filePath = path.join(safeDir, entry);
     const stat = examine(filePath, unreadable);
-    // Skip tiny files (< 100 bytes)
-    if (!stat || stat.size < 100) continue;
+    // Skip tiny files (< 100 bytes), but not the subagents of a session that is only out of reach
+    const isListed = stat?.size >= 100;
+    if (!isListed && !unreadable.hides(filePath)) continue;
 
     const sessionId = entry.replace('.jsonl', '');
-    sessions.push(
-      {
+    if (isListed) {
+      sessions.push({
         id: sessionId,
         filePath,
         size: stat.size,
         modified: stat.mtime,
         mtimeMs: stat.mtimeMs
-      },
-      // The listing already says which sessions have a folder, without looking on disk for each
-      ...(names.has(sessionId) ? listSubagentFiles(safeDir, sessionId, unreadable) : [])
-    );
+      });
+    }
+    // The listing already says which sessions have a folder, without looking on disk for each
+    if (names.has(sessionId)) sessions.push(...listSubagentFiles(safeDir, sessionId, unreadable));
   }
 
   // Sort newest first
