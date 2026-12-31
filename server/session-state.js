@@ -6,12 +6,21 @@ const STATE_PATH = path.join(__dirname, '..', 'session-state.json');
 let state = null;
 let loadedPath = STATE_PATH;
 
+/**
+ * Sessions keyed by id, with no prototype: ids come from the URL, and one such
+ * as "__proto__" must be an ordinary key.
+ */
+function sessionMap(entries) {
+  return Object.assign(Object.create(null), entries);
+}
+
 /** The text parsed as a state, or null when it is not one. */
 function parseState(text) {
   try {
     const parsed = JSON.parse(text);
     const sessions = parsed?.sessions;
-    return typeof sessions === 'object' && sessions && !Array.isArray(sessions) ? parsed : null;
+    if (typeof sessions !== 'object' || !sessions || Array.isArray(sessions)) return null;
+    return { ...parsed, sessions: sessionMap(sessions) };
   } catch {
     return null;
   }
@@ -28,7 +37,7 @@ function load(statePath = STATE_PATH) {
     text = fs.readFileSync(loadedPath, 'utf8');
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
-    state = { sessions: {} };
+    state = { sessions: sessionMap() };
     return state;
   }
   state = parseState(text);
@@ -36,7 +45,7 @@ function load(statePath = STATE_PATH) {
     const backupPath = `${loadedPath}.corrupt-${Date.now()}`;
     fs.renameSync(loadedPath, backupPath);
     console.warn(`session-state: ${loadedPath} is corrupt, moved to ${backupPath}`);
-    state = { sessions: {} };
+    state = { sessions: sessionMap() };
   }
   return state;
 }
@@ -76,14 +85,7 @@ function getStatus(sessionId) {
 }
 
 function getWipSessions() {
-  const s = get();
-  const result = {};
-  for (const [id, entry] of Object.entries(s.sessions)) {
-    if (entry.status === 'wip') {
-      result[id] = entry;
-    }
-  }
-  return result;
+  return Object.fromEntries(Object.entries(get().sessions).filter(([, entry]) => entry.status === 'wip'));
 }
 
 function setSummary(sessionId, summary) {

@@ -56,6 +56,23 @@ describe('session state', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')), { sessions: {} });
   });
 
+  // Ids come from the URL, so they may name something every plain object inherits
+  for (const id of ['__proto__', 'constructor']) {
+    it(`treats ${id} as an ordinary session id`, () => {
+      assert.equal(sessionState.getStatus(id), null);
+
+      sessionState.setSummary(id, 'Edited');
+      sessionState.setStatus(id, 'wip', 'n');
+
+      assert.equal(Object.prototype.summary, undefined);
+      assert.equal(Object.prototype.status, undefined);
+      assert.equal(sessionState.getStatus('s1'), null);
+      sessionState.load(statePath);
+      assert.equal(sessionState.getSummary(id), 'Edited');
+      assert.deepEqual(Object.keys(sessionState.getWipSessions()), [id]);
+    });
+  }
+
   it('survives a reload', () => {
     sessionState.setSummary('s1', 'Edited');
     sessionState.setStatus('s1', 'wip');
