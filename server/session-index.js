@@ -21,7 +21,7 @@ const SQLITE_NOTADB = 26;
 
 // The code that decides what the index holds
 const CODE_FILES = ['parser.js', 'cost.js', 'pricing.js', 'message-tally.js', 'project-key.js',
-  'scanner.js', 'session-index.js', 'index-refresh.js', 'index-derive.js'];
+  'scanner.js', 'parse-pool.js', 'parse-worker.js', 'session-index.js', 'index-refresh.js', 'index-derive.js'];
 
 // files and messages are the parsed facts; queries read only sessions,
 // session_models and history, which are derived from them or from history.jsonl

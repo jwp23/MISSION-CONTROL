@@ -94,6 +94,23 @@ describe('parseFiles', () => {
     assertParsed(calls.filter(([file]) => file !== missing));
   });
 
+  it('takes no other message of a worker for a result', async () => {
+    // node --watch has every worker post which modules it loads
+    const workerScript = path.join(dir, 'watched-worker.js');
+    fs.writeFileSync(workerScript, `
+      const { parentPort } = require('node:worker_threads');
+      const report = () => parentPort.postMessage({ 'watch:require': [__filename] });
+      report();
+      parentPort.on('message', report);
+      require(${JSON.stringify(WORKER_SCRIPT)});
+    `);
+
+    const calls = await collect(files, { workers: 2, workerScript });
+
+    assertEachOnce(calls, files);
+    assertParsed(calls);
+  });
+
   it('hands out the largest files first', async () => {
     const calls = await collect(files, { workers: 1 });
 

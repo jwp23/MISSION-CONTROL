@@ -57,8 +57,10 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
       };
 
       running++;
-      worker.on('message', result => {
-        deliver(current, result);
+      worker.on('message', ({ filePath, result }) => {
+        // Under node --watch, Node posts messages of its own from every worker
+        if (!result) return;
+        deliver(filePath, result);
         handOut();
       });
       worker.on('error', err => { crash = err; });

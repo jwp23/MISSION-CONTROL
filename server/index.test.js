@@ -357,6 +357,19 @@ describe('the session index file', () => {
     assert.equal(stderr, '');
   });
 
+  it('holds each transcript under its own path when built under node --watch, as npm run dev does', async () => {
+    const ids = Array.from({ length: 28 }, (_, i) => `2026-02-${String(i + 1).padStart(2, '0')}`); // enough for worker threads
+    for (const id of ids) writeSession(path.join(root, '.claude'), id);
+    await start({ nodeArgs: ['--watch'] });
+
+    const { sessionCount, totalInputTokens, totalOutputTokens } = await getJson(port, '/api/stats');
+    assert.deepEqual([sessionCount, totalInputTokens, totalOutputTokens], [30, 120, 180]);
+    for (const id of ids) {
+      assert.equal(path.basename((await getJson(port, `/api/sessions/${id}`)).filePath), `${id}.jsonl`);
+    }
+    assert.equal(stderr, '');
+  });
+
   it('serves two servers at once', async () => {
     await start();
     const { port: otherPort, root: otherRoot } = await scratchServer(); // for its free port

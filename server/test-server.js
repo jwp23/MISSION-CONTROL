@@ -40,9 +40,13 @@ async function scratchServer() {
 // What the server logs once its price refresh has found that there is no network
 const NO_PRICES = /^pricing: using last known prices \(no network in tests\)$/m;
 
-/** Runs the real entry point of a scratch copy; resolves once it is listening and has logged `expected`. */
-async function startServer(root, { env = {}, stderr = 'inherit', expected = [NO_PRICES] } = {}) {
-  const server = spawn(process.execPath, ['--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')], {
+/**
+ * Runs the real entry point of a scratch copy, with `nodeArgs` added to Node's own; resolves once
+ * it is listening and has logged `expected`.
+ */
+async function startServer(root, { env = {}, stderr = 'inherit', expected = [NO_PRICES], nodeArgs = [] } = {}) {
+  const args = [...nodeArgs, '--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')];
+  const server = spawn(process.execPath, args, {
     env: { ...process.env, HOME: root, ...env },
     stdio: ['ignore', 'pipe', stderr]
   });
