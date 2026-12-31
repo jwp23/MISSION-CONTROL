@@ -9,7 +9,7 @@ const { openIndex, getMeta, setMeta } = require('./session-index');
 const { deriveSessions } = require('./index-derive');
 const { refreshIndex } = require('./index-refresh');
 const {
-  SONNET, OPUS, HAIKU, LOCAL, user, reply, beside, createTree, removeTree, machineDir, mainPath, subagentPath,
+  SONNET, OPUS, HAIKU, LOCAL, minutes, user, reply, beside, createTree, removeTree, machineDir, mainPath, subagentPath,
   write, session, subagent, coworkMeta, coworkSession, sourcesOnDisk
 } = require('./transcript-tree');
 
@@ -594,6 +594,61 @@ describe('transcripts with malformed values', () => {
 
     assert.equal(rowOf(await builtIndex(), a).output, 8);
   });
+
+  it('count messages as one when their ids differ only in half a character', async () => {
+    const a = session('a', [user('a', 0), reply('m\ud83d', 1), reply('m\ud83e', 2, { output: 7 })]);
+    const b = session('b', [user('b', 0), reply('m1', 1)]);
+
+    const index = await builtIndex();
+
+    assert.deepEqual([rowOf(index, a).output, rowOf(index, b).output], [7, 100]);
+    assert.deepEqual(logged(), []);
+  });
+
+  it('keep a message apart from one without an id, whatever its id is', async () => {
+    const withId = (id, requestId) => {
+      const line = reply(null, 1);
+      return { ...line, requestId, message: { ...line.message, id } };
+    };
+    // File 1, position 0, with each separator a key could have
+    const a = session('a', [reply(null, 1), withId('#1', '0'), withId('#1.0', ''), withId('#1.0', undefined)]);
+
+    const index = await builtIndex();
+
+    assert.equal(rowOf(index, a).id, 1);
+    assert.equal(rowOf(index, a).output, 400);
+    assert.deepEqual(logged(), []);
+  });
+
+  it('leave out times too far from the present to be true', async () => {
+    const at = (timestamp) => ({ type: 'system', timestamp });
+    const extremes = ['-271821-04-20T00:00:00.000Z', '+275760-09-13T00:00:00.000Z', '1999-12-31T23:59:59.999Z',
+      '2100-01-01T00:00:00.000Z', 0, 1e15, 'no time'].map(at);
+    const a = session('a', [...extremes, user('a', 0), reply('m1', 1), ...extremes]);
+    const b = session('b', [...extremes, { ...reply('m2', 1), timestamp: '+275760-09-13T00:00:00.000Z' }]);
+
+    const index = await builtIndex();
+
+    const times = (file) => {
+      const { first_ts: first, last_ts: last, duration_ms: duration } = rowOf(index, file);
+      return [first, last, duration];
+    };
+    assert.deepEqual(times(a), [minutes(0), minutes(1), 60_000]);
+    assert.deepEqual(times(b), [null, null, 0]);
+    assert.equal(index.db.prepare("SELECT ts FROM messages WHERE key LIKE 'm2:%'").get().ts, null);
+    assert.deepEqual(logged(), []);
+  });
+
+  it('have at most the longest duration that can be stored exactly', async () => {
+    const turns = Array(9100).fill({ type: 'system', subtype: 'turn_duration', durationMs: 1e12 });
+    const a = session('a', [user('a', 0), reply('m1', 1), ...turns]);
+    for (const name of ['agent-1', 'agent-2']) subagent(a, name, [reply(`m-${name}`, 1), ...turns]);
+
+    const row = rowOf(await builtIndex(), a);
+
+    assert.deepEqual([row.duration_ms, row.subagent_duration_ms], [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
+    assert.deepEqual(logged(), []);
+  });
 });
 
 describe('transcripts that cannot be read', () => {
@@ -666,6 +721,51 @@ describe('transcripts that cannot be read', () => {
     assert.deepEqual([rowOf(index, a), rowOf(index, b).output], [undefined, 100]);
     assert.equal(logged().length, 1);
     assert.match(logged()[0], /a\.jsonl/);
+  });
+
+  it('include one that breaks a rule of the tables, leaving nothing of it', async () => {
+    const [a, b] = ['a', 'b'].map((id) => session(id, [user(id, 0), reply(`m-${id}`, 1)]));
+    const index = await builtIndex();
+    index.db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.key LIKE 'refused%'
+      BEGIN SELECT RAISE(ABORT, 'refused by a rule'); END`);
+
+    for (const file of [a, b]) appendLine(file, reply(`n-${file}`, 2));
+    appendLine(a, reply('refused', 3));
+    await refresh(index);
+
+    assert.deepEqual([rowOf(index, a), rowOf(index, b).output], [undefined, 200]);
+    assert.equal(index.db.prepare('SELECT parsed_ok FROM files WHERE path = ?').get(a).parsed_ok, 0);
+    assert.equal(index.db.prepare('SELECT count(*) AS n FROM messages').get().n, 2);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /a\.jsonl: refused by a rule/);
+    assert.equal((await refresh(index)).parsed, 0);
+  });
+
+  it('do not include one that the index has no room for, which fails the refresh', async () => {
+    const a = session('a', [user('a', 0), reply('m1', 1)]);
+    const index = await builtIndex();
+    const { page_count: pages } = index.db.prepare('PRAGMA page_count').get();
+    index.db.exec(`PRAGMA max_page_count = ${pages + 2}`);
+    for (let n = 0; n < 1000; n++) appendLine(a, reply(`n${n}`, 2));
+
+    await assert.rejects(refresh(index), { code: 'ERR_SQLITE_ERROR', errcode: 13 });
+    assert.equal(rowOf(index, a).output, 100);
+    assert.deepEqual(logged(), []);
+
+    index.db.exec('PRAGMA max_page_count = 100000');
+    assert.equal((await refresh(index)).parsed, 1);
+    assert.equal(rowOf(index, a).output, 100_100);
+    await assertLikeNewBuild(index);
+  });
+
+  it('do not include links that lead nowhere, which are left out', async () => {
+    const a = session('a', [user('a', 0), reply('m1', 1)]);
+    const loop = path.join(path.dirname(a), 'loop.jsonl');
+    fs.symlinkSync(loop, loop);
+
+    assert.equal(rowOf(await builtIndex(), a).output, 100);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /loop\.jsonl.*ELOOP/);
   });
 
   it('are retried when it was the worker that died, keeping what was known', async () => {

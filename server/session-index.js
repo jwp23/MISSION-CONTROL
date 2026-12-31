@@ -21,6 +21,9 @@ const BUILD_CHECKPOINT_PAGES = 50_000;
 const SQLITE_ERROR = 1;
 const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
+const SQLITE_TOOBIG = 18;
+const SQLITE_CONSTRAINT = 19;
+const SQLITE_MISMATCH = 20;
 const SQLITE_NOTADB = 26;
 
 // The code that decides what the index holds
@@ -60,7 +63,7 @@ const SCHEMA = `
 
   CREATE TABLE messages (
     file_id INTEGER NOT NULL,
-    key TEXT NOT NULL,           -- '#<file id>:<position>' for a message without an id
+    key TEXT NOT NULL,           -- '#<file id>.<position>' for a message without an id
     model TEXT NOT NULL,
     ts INTEGER,
     synthetic INTEGER NOT NULL,
@@ -177,6 +180,29 @@ function transaction(db, work) {
     if (db.isTransaction) db.exec('ROLLBACK');
     throw err;
   }
+}
+
+/** Run writes as one step of the caller's transaction, which can go on without them if they fail. */
+function savepoint(db, work) {
+  db.exec('SAVEPOINT step');
+  try {
+    const result = work();
+    db.exec('RELEASE step');
+    return result;
+  } catch (err) {
+    // Some errors end the whole transaction
+    if (db.isTransaction) db.exec('ROLLBACK TO step; RELEASE step');
+    throw err;
+  }
+}
+
+/**
+ * Whether an error is due to the values being written rather than the state of
+ * the database: node:sqlite refused one, or SQLite did.
+ */
+function isDataError(err) {
+  return err instanceof TypeError || err instanceof RangeError
+    || [SQLITE_TOOBIG, SQLITE_CONSTRAINT, SQLITE_MISMATCH].includes(primaryCode(err));
 }
 
 /**
@@ -306,4 +332,6 @@ function openIndex({ path: indexPath = INDEX_PATH, codeFingerprint = currentCode
   return { db, isEmpty, close: () => db.close() };
 }
 
-module.exports = { openIndex, getMeta, setMeta, transaction, withFewCheckpoints, currentCodeFingerprint };
+module.exports = {
+  openIndex, getMeta, setMeta, transaction, savepoint, isDataError, withFewCheckpoints, currentCodeFingerprint
+};

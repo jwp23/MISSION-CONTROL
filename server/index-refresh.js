@@ -20,7 +20,7 @@ const scanner = require('./scanner');
 const { parseFiles } = require('./parse-pool');
 const { buildHistoryIndex, priceMessage } = require('./parser');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
-const { getMeta, setMeta, transaction, withFewCheckpoints } = require('./session-index');
+const { getMeta, setMeta, transaction, savepoint, isDataError, withFewCheckpoints } = require('./session-index');
 
 // A transaction ends at either limit, to keep the server answering
 const BATCH_FILES = 200;
@@ -129,12 +129,12 @@ async function writeAll(db, changes, fingerprint) {
 
 const logUnreadable = (filePath, reason) => console.error(`Error parsing ${filePath}: ${reason}`);
 
-/** Store a transcript; one holding a value SQLite has no type for counts as unreadable. */
+/** Store a transcript; one holding values that the tables do not take counts as unreadable. */
 function storeReadable(db, listing, facts) {
   try {
-    storeFile(db, listing, facts);
+    savepoint(db, () => storeFile(db, listing, facts));
   } catch (err) {
-    if (!(err instanceof TypeError)) throw err;
+    if (!isDataError(err)) throw err;
     logUnreadable(listing.path, err.message);
     storeFile(db, listing, null);
   }

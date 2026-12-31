@@ -1,13 +1,27 @@
 const fs = require('node:fs');
 const readline = require('node:readline');
 const cost = require('./cost');
+const { capTotal } = require('./message-tally');
+
+// No transcript is from outside this century. Fixed limits, so that a file reads the same on any day
+const EARLIEST_TIME = Date.UTC(2000, 0, 1);
+const TIME_LIMIT = Date.UTC(2100, 0, 1);
+
+/**
+ * A time from a transcript in ms; null if it is missing or cannot be true, so
+ * that a malformed one cannot stretch durations and charts over millennia
+ */
+function toTime(value) {
+  const time = new Date(value).getTime();
+  return time >= EARLIEST_TIME && time < TIME_LIMIT ? time : null;
+}
 
 /**
  * Track earliest/latest entry timestamps on the session state
  */
 function updateTimestamps(entry, session) {
-  if (!entry.timestamp) return;
-  const ts = new Date(entry.timestamp).getTime();
+  const ts = toTime(entry.timestamp);
+  if (ts === null) return;
   if (!session.firstTimestamp || ts < session.firstTimestamp) session.firstTimestamp = ts;
   if (!session.lastTimestamp || ts > session.lastTimestamp) session.lastTimestamp = ts;
 }
@@ -70,7 +84,7 @@ function collectUserMessage(entry, userMessages) {
   if (text.length > 5 && !isNoiseText(text)) userMessages.push(text);
 }
 
-// Far beyond any real count, and small enough that totals stay exact integers
+// Far beyond any real count
 const MAX_COUNT = 1e12;
 
 /**
@@ -135,9 +149,9 @@ function trackToolCall(block, message, session) {
  */
 function processAssistantEntry(entry, session) {
   const msg = entry.message;
-  // The index replaces half a character, so do it here for every use of the name
+  // The index replaces half a character, so do it here for every use of the name, and of the key
   const model = (typeof msg.model === 'string' && msg.model.toWellFormed()) || 'unknown';
-  const key = msg.id ? `${msg.id}:${entry.requestId}` : null;
+  const key = msg.id ? `${msg.id}:${entry.requestId}`.toWellFormed() : null;
   // A message without an id cannot repeat another, so it gets a slot of its own
   const slot = key ?? Symbol('message');
   let message = session.messages.get(slot);
@@ -151,7 +165,7 @@ function processAssistantEntry(entry, session) {
   if (msg.usage) {
     message.usage = tokenCounts(msg.usage);
     // Prices depend on when the usage was recorded
-    message.timestamp = Date.parse(entry.timestamp) || null;
+    message.timestamp = toTime(entry.timestamp);
   }
 
   if (Array.isArray(msg.content)) {
@@ -187,7 +201,7 @@ function processEntry(entry, session) {
 
   // Track turn durations from system messages
   if (entry.type === 'system' && entry.subtype === 'turn_duration') {
-    session.durationMs += toCount(entry.durationMs);
+    session.durationMs = capTotal(session.durationMs + toCount(entry.durationMs));
   }
 }
 

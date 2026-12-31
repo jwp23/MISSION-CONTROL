@@ -7,7 +7,7 @@
  */
 
 const path = require('node:path');
-const { tallyMessage } = require('./message-tally');
+const { capTotal, tallyMessage } = require('./message-tally');
 const { priceMessage } = require('./parser');
 const { projectKey, displayNames, COWORK_KEY } = require('./project-key');
 const { getMeta, setMeta, transaction } = require('./session-index');
@@ -46,6 +46,9 @@ function storeStatementsFor(db) {
   return storeStatements.get(db);
 }
 
+// The key of a message with an id always has a colon, so this one is never the same
+const keyWithoutId = (fileId, position) => `#${fileId}.${position}`;
+
 /**
  * Write the files and messages rows of one transcript, replacing earlier ones.
  * `listing` is an entry of scanner.listTranscripts; `facts` come from
@@ -66,7 +69,7 @@ function storeFile(db, listing, facts) {
   for (const [position, message] of (facts?.messages ?? []).entries()) {
     const { usage } = message;
     insertMessage.run(
-      id, message.key ?? `#${id}:${position}`, message.model, message.timestamp,
+      id, message.key ?? keyWithoutId(id, position), message.model, message.timestamp,
       message.synthetic ? 1 : 0, message.toolCalls,
       usage?.input ?? null, usage?.output ?? null, usage?.cacheRead ?? null, usage?.cacheWrite ?? null,
       usage?.cacheWrite1h ?? null, usage ? priceMessage(message) : null
@@ -268,7 +271,7 @@ function displayedSummary(main, readHistory) {
 }
 
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-const tokenValues = (t = NO_TOKENS) => [t.input, t.output, t.cacheRead, t.cacheWrite, t.cost];
+const tokenValues = (t = NO_TOKENS) => [...[t.input, t.output, t.cacheRead, t.cacheWrite].map(capTotal), t.cost];
 
 /** A function that writes the rows of one session from its main transcript. */
 function sessionWriter(db, { subagents, winners, claims, firstClaims, projectNames }) {
@@ -303,9 +306,10 @@ function sessionWriter(db, { subagents, winners, claims, firstClaims, projectNam
       main.session_name ?? (main.cowork_title?.trim() || null), displayedSummary(main, readHistory),
       isCowork ? main.cowork_folder : main.cwd, key, projectNames.get(key), main.first_ts, main.last_ts,
       JSON.stringify(models), primary, main.mtime_ms, main.size,
-      metrics.totalInputTokens, metrics.totalOutputTokens, metrics.totalCacheReadTokens, metrics.totalCacheWriteTokens,
+      capTotal(metrics.totalInputTokens), capTotal(metrics.totalOutputTokens),
+      capTotal(metrics.totalCacheReadTokens), capTotal(metrics.totalCacheWriteTokens),
       metrics.totalCost, main.duration_ms, metrics.turnCount, metrics.toolCallCount, metrics.messageCount,
-      agents.length || null, agents.length ? agents.reduce((sum, agent) => sum + agent.duration_ms, 0) : null,
+      agents.length || null, agents.length ? capTotal(agents.reduce((sum, agent) => sum + agent.duration_ms, 0)) : null,
       winner && winner.id !== id ? winner.id : null
     );
     for (const model of new Set([...Object.keys(metrics.tokensByModel), ...agentCounts.keys()])) {

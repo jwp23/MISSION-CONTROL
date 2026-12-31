@@ -8,7 +8,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { Worker } = require('node:worker_threads');
 
-const { openIndex, getMeta, setMeta, transaction, currentCodeFingerprint } = require('./session-index');
+const { openIndex, getMeta, setMeta, transaction, savepoint, currentCodeFingerprint } = require('./session-index');
 
 describe('session index file', () => {
   let dir, file, warn, open;
@@ -275,6 +275,24 @@ describe('session index file', () => {
 
     assert.deepEqual(paths(db), []);
     assert.equal(db.isTransaction, false);
+  });
+
+  it('undoes only the failed part of a transaction', () => {
+    const { db } = openAt();
+
+    transaction(db, () => {
+      addFile(db, '/a.jsonl');
+      assert.throws(() => savepoint(db, () => {
+        addFile(db, '/b.jsonl');
+        throw new Error('boom');
+      }), /boom/);
+      assert.equal(savepoint(db, () => {
+        addFile(db, '/c.jsonl');
+        return 'done';
+      }), 'done');
+    });
+
+    assert.deepEqual(paths(db), ['/a.jsonl', '/c.jsonl']);
   });
 
   it('fingerprints the content of the code that exists', () => {

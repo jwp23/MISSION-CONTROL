@@ -12,6 +12,7 @@ const {
 } = require('./index-queries');
 const { parsePageQuery, SORT_FIELDS } = require('./session-page');
 const timerange = require('./timerange');
+const { usagePoints } = require('./usage-points');
 const {
   SONNET, OPUS, HAIKU, LOCAL, minutes, user, reply, beside, createTree, removeTree, machineDir, mainPath, write, session,
   subagent, coworkSession, sourcesOnDisk
@@ -652,6 +653,45 @@ describe('totals over small trees', () => {
     assert.deepEqual([sessionCount, totalOutputTokens, totalMessages, totalDurationMs], [4, 500, 8, 60_000]);
     assert.deepEqual(dailyRows(index.db, scopeOf({})).map(({ cost, ...day }) => day),
       [{ date: '2026-01-01', tokens: 1110, sessions: 1, durationMs: 60_000, models: { [SONNET]: 1110 } }]);
+  });
+
+  it('answers when token totals are too large to add up exactly', async () => {
+    const most = 1e12; // of one message
+    const usage = { input_tokens: most, cache_read_input_tokens: most, cache_creation_input_tokens: most };
+    const replies = (id) => Array.from({ length: 9100 }, (_, n) => reply(`${id}-${n}`, 1, { output: most, usage }));
+    for (const id of ['a', 'b']) {
+      subagent(session(id, [user(id, 0), ...replies(id)]), 'agent-1', replies(`${id}-agent`));
+    }
+    index = await builtIndex();
+    const max = Number.MAX_SAFE_INTEGER;
+    const isMost = ({ input, output, cacheRead, cacheWrite }) =>
+      assert.deepEqual([input, output, cacheRead, cacheWrite], [max, max, max, max]);
+
+    for (const sort of ['totalTokens', 'totalCost']) {
+      const page = parsePageQuery({ sort });
+      const { total, rows } = sessionPage(index.db, scopeOf({}), page, { overrides: {}, multiplier: MULTIPLIER });
+      assert.deepEqual([total, rows.map((row) => row.totalTokens)], [2, [4 * max, 4 * max]]);
+    }
+    const { metrics } = sessionDetail(index.db, 'a', { multiplier: MULTIPLIER });
+    isMost(metrics.tokensByModel[SONNET]);
+    isMost(metrics.subagentTokensByModel[SONNET]);
+    assert.equal(allTotals().totalOutputTokens, 2 * max);
+    assert.equal(allProjects()[0].aggregate.tokensByModel[SONNET].output, 2 * max);
+    assert.equal(dailyRows(index.db, scopeOf({}))[0].tokens, 8 * max);
+  });
+
+  it('plots no more than the time a session can have been at, whatever its transcript says', async () => {
+    session('a', [user('a', 0), reply('m1', 1)]);
+    for (const [i, timestamp] of ['0001-01-01T00:00:00Z', '9999-12-31T00:00:00Z', '+275760-09-13T00:00:00Z'].entries()) {
+      session(`odd-${i}`, [{ ...user(`odd-${i}`, 0), timestamp }, { ...reply(`m-odd-${i}`, 1), timestamp }]);
+    }
+    index = await builtIndex();
+
+    const days = dailyRows(index.db, scopeOf({}));
+
+    assert.equal(allTotals().sessionCount, 4);
+    assert.deepEqual(days.map((day) => day.date), ['2026-01-01']);
+    assert.equal(usagePoints(days, scopeOf({}).range, minutes(DAY)).points.length, 2);
   });
 
   it('lists level projects and models as they are found, a winner in the place of its first copy', async () => {
