@@ -71,7 +71,8 @@ describe('session state', () => {
     ['is cut off', '{"sessions": {"s1": {"status": "wip"'],
     ['is empty', ''],
     ['holds null', 'null'],
-    ['has no sessions object', '{}']
+    ['has no sessions object', '{}'],
+    ['lists its sessions in an array', '{"sessions": []}']
   ]) {
     it(`sets aside a state file that ${name}, so a save cannot erase it`, () => {
       fs.writeFileSync(statePath, content);

@@ -10,7 +10,8 @@ let loadedPath = STATE_PATH;
 function parseState(text) {
   try {
     const parsed = JSON.parse(text);
-    return parsed?.sessions ? parsed : null;
+    const sessions = parsed?.sessions;
+    return typeof sessions === 'object' && sessions && !Array.isArray(sessions) ? parsed : null;
   } catch {
     return null;
   }
