@@ -172,7 +172,8 @@ refresh, at any level from the mirror and its config down to one transcript. It
 is logged, what the index holds of it stays, and everything else is refreshed.
 Where a folder may not be entered, that folder is the one named. `/api/unreadable`
 gives the paths the last refresh met, including a `history.jsonl` that did not
-change and the folder of running sessions, and the page shows them in a snackbar. Dismissing it lasts until the page
+change and the folder of
+running sessions, and the page shows them in a snackbar. Dismissing it lasts until the page
 is loaded again. A transcript that did not change is not opened, so it is not
 named; its session is up to date.
 
