@@ -5,7 +5,7 @@ const { tallyMessage } = require('./message-tally');
 
 /**
  * Pick the model with the highest total token usage.
- * Falls back to first model in the set if no token data.
+ * Falls back to the first model seen if no token data.
  */
 function pickPrimaryModel(tokensByModel, models) {
   const entries = Object.entries(tokensByModel);
@@ -17,7 +17,7 @@ function pickPrimaryModel(tokensByModel, models) {
     });
     return sorted[0][0];
   }
-  return models.size > 0 ? Array.from(models)[0] : 'unknown';
+  return models[0] ?? 'unknown';
 }
 
 /**
@@ -89,16 +89,30 @@ function collectUserMessage(entry, userMessages) {
 }
 
 /**
- * Token counts and cost of one message's usage object
+ * Token counts of one message's usage object
  */
-function priceUsage(u, model, timestamp) {
+function tokenCounts(u) {
   return {
     input: u.input_tokens || 0,
     output: u.output_tokens || 0,
     cacheRead: u.cache_read_input_tokens || 0,
     cacheWrite: u.cache_creation_input_tokens || 0,
-    cost: cost.calculateMessageCost(u, model, timestamp ? Date.parse(timestamp) : null)
+    cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens || 0
   };
+}
+
+/**
+ * Cost of one message fact, at the rates in force when it was written
+ */
+function priceMessage({ usage, model, timestamp }) {
+  if (!usage) return 0;
+  return cost.calculateMessageCost({
+    input_tokens: usage.input,
+    output_tokens: usage.output,
+    cache_read_input_tokens: usage.cacheRead,
+    cache_creation_input_tokens: usage.cacheWrite,
+    cache_creation: { ephemeral_1h_input_tokens: usage.cacheWrite1h }
+  }, model, timestamp);
 }
 
 /**
@@ -106,7 +120,7 @@ function priceUsage(u, model, timestamp) {
  */
 function trackToolCall(block, message, session) {
   // A block without an id cannot repeat another, so it gets a key of its own
-  message.toolCalls.add(block.id ?? Symbol(block.name));
+  message.toolCallIds.add(block.id ?? Symbol(block.name));
   session.toolsUsed.add(block.name);
   // Track files modified
   if ((block.name === 'Edit' || block.name === 'Write' || block.name === 'MultiEdit') && block.input) {
@@ -128,17 +142,21 @@ function trackToolCall(block, message, session) {
 function processAssistantEntry(entry, session) {
   const msg = entry.message;
   const model = msg.model || 'unknown';
-  const key = msg.id ? `${msg.id}:${entry.requestId}` : Symbol('message');
-  let message = session.messages.get(key);
+  const key = msg.id ? `${msg.id}:${entry.requestId}` : null;
+  // A message without an id cannot repeat another, so it gets a slot of its own
+  const slot = key ?? Symbol('message');
+  let message = session.messages.get(slot);
   if (!message) {
-    message = { model, synthetic: model === '<synthetic>', usage: null, toolCalls: new Set() };
-    session.messages.set(key, message);
+    message = { key, model, timestamp: null, synthetic: model === '<synthetic>', usage: null, toolCallIds: new Set() };
+    session.messages.set(slot, message);
   }
   if (message.synthetic) return;
   session.models.add(model);
 
   if (msg.usage) {
-    message.usage = priceUsage(msg.usage, model, entry.timestamp);
+    message.usage = tokenCounts(msg.usage);
+    // Prices depend on when the usage was recorded
+    message.timestamp = Date.parse(entry.timestamp) || null;
   }
 
   if (Array.isArray(msg.content)) {
@@ -149,9 +167,9 @@ function processAssistantEntry(entry, session) {
 }
 
 /**
- * Route one parsed JSONL entry into metrics and session state
+ * Route one parsed JSONL entry into session state
  */
-function processEntry(entry, metrics, session) {
+function processEntry(entry, session) {
   if (!session.sessionId && entry.sessionId) {
     session.sessionId = entry.sessionId;
   }
@@ -164,7 +182,7 @@ function processEntry(entry, metrics, session) {
   session.sessionName = extractSessionName(entry, session.sessionName);
 
   if (entry.type === 'user') {
-    metrics.messageCount++;
+    session.userMessageCount++;
     collectUserMessage(entry, session.userMessages);
   }
 
@@ -174,34 +192,23 @@ function processEntry(entry, metrics, session) {
 
   // Track turn durations from system messages
   if (entry.type === 'system' && entry.subtype === 'turn_duration' && entry.durationMs) {
-    metrics.totalDurationMs += entry.durationMs;
+    session.durationMs += entry.durationMs;
   }
 }
 
 /**
- * Parse a session JSONL file and extract metrics
- * Returns: { sessionId, metrics, summary, timestamps, models, messages }
+ * Read a session JSONL file into facts: plain data, safe to send between
+ * threads. Nothing is priced and nothing is written.
  */
-async function parseSessionFile(filePath) {
-  const metrics = {
-    totalInputTokens: 0,
-    totalOutputTokens: 0,
-    totalCacheReadTokens: 0,
-    totalCacheWriteTokens: 0,
-    totalCost: 0,
-    totalDurationMs: 0,
-    turnCount: 0,
-    toolCallCount: 0,
-    messageCount: 0,
-    tokensByModel: {}
-  };
-
+async function readTranscript(filePath) {
   const session = {
     sessionId: null,
     sessionName: null,          // From custom-title or agent-name entries
     cwd: null,                  // First cwd encountered in transcript
     firstTimestamp: null,
     lastTimestamp: null,
+    userMessageCount: 0,
+    durationMs: 0,              // Sum of turn_duration entries
     userMessages: [],           // Collect first few user messages for summary
     toolsUsed: new Set(),       // Track tool names
     filesModified: new Set(),   // Track files edited/written
@@ -221,31 +228,78 @@ async function parseSessionFile(filePath) {
     } catch {
       continue;
     }
-    processEntry(entry, metrics, session);
+    processEntry(entry, session);
   }
-
-  for (const message of session.messages.values()) tallyMessage(metrics, message);
 
   // If no turn_duration events, estimate from timestamps
-  if (metrics.totalDurationMs === 0 && session.firstTimestamp && session.lastTimestamp) {
-    metrics.totalDurationMs = session.lastTimestamp - session.firstTimestamp;
+  if (session.durationMs === 0 && session.firstTimestamp && session.lastTimestamp) {
+    session.durationMs = session.lastTimestamp - session.firstTimestamp;
   }
-
-  // Build rich summary
-  const summary = buildSummary(session.userMessages, session.toolsUsed, session.filesModified, session.commandsRun);
 
   return {
     sessionId: session.sessionId,
     sessionName: session.sessionName,
     cwd: session.cwd,
-    filePath,
-    summary,
     firstTimestamp: session.firstTimestamp,
     lastTimestamp: session.lastTimestamp,
+    summary: buildSummary(session.userMessages, session.toolsUsed, session.filesModified, session.commandsRun),
     models: Array.from(session.models),
-    primaryModel: pickPrimaryModel(metrics.tokensByModel, session.models),
+    userMessageCount: session.userMessageCount,
+    durationMs: session.durationMs,
+    messages: Array.from(session.messages.values(),
+      ({ toolCallIds, ...message }) => ({ ...message, toolCalls: toolCallIds.size }))
+  };
+}
+
+/**
+ * Parse a session JSONL file and extract metrics
+ * Returns: { sessionId, metrics, summary, timestamps, models, messages }
+ */
+async function parseSessionFile(filePath) {
+  const facts = await readTranscript(filePath);
+  const metrics = {
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCacheReadTokens: 0,
+    totalCacheWriteTokens: 0,
+    totalCost: 0,
+    totalDurationMs: facts.durationMs,
+    turnCount: 0,
+    toolCallCount: 0,
+    messageCount: facts.userMessageCount,
+    tokensByModel: {}
+  };
+
+  const messages = new Map();
+  for (const fact of facts.messages) {
+    const message = {
+      model: fact.model,
+      synthetic: fact.synthetic,
+      toolCalls: fact.toolCalls,
+      usage: fact.usage && {
+        input: fact.usage.input,
+        output: fact.usage.output,
+        cacheRead: fact.usage.cacheRead,
+        cacheWrite: fact.usage.cacheWrite,
+        cost: priceMessage(fact)
+      }
+    };
+    messages.set(fact.key ?? Symbol('message'), message);
+    tallyMessage(metrics, message);
+  }
+
+  return {
+    sessionId: facts.sessionId,
+    sessionName: facts.sessionName,
+    cwd: facts.cwd,
+    filePath,
+    summary: facts.summary,
+    firstTimestamp: facts.firstTimestamp,
+    lastTimestamp: facts.lastTimestamp,
+    models: facts.models,
+    primaryModel: pickPrimaryModel(metrics.tokensByModel, facts.models),
     metrics,
-    messages: session.messages,
+    messages,
     timeSaved: cost.calculateTimeSaved(metrics.totalDurationMs)
   };
 }
@@ -340,4 +394,4 @@ async function buildHistoryIndex(historyPath) {
   return index;
 }
 
-module.exports = { parseSessionFile, buildHistoryIndex };
+module.exports = { parseSessionFile, readTranscript, priceMessage, buildHistoryIndex };

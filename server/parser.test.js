@@ -1,11 +1,12 @@
-const { test } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { parseSessionFile, buildHistoryIndex } = require('./parser');
+const { parseSessionFile, readTranscript, priceMessage, buildHistoryIndex } = require('./parser');
 const cost = require('./cost');
+const pricing = require('./pricing');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
@@ -237,4 +238,126 @@ test('cwd capture: returns null cwd when no entry has one', async () => {
   ]);
   const parsed = await parseSessionFile(p);
   assert.equal(parsed.cwd, null);
+});
+
+function assistantLine(message, extra = {}) {
+  return JSON.stringify({ type: 'assistant', ...extra, message });
+}
+
+const toolUse = (id) => ({ type: 'tool_use', id, name: 'Read', input: {} });
+
+test('readTranscript: returns plain facts that survive a structured clone', async () => {
+  const p = writeFixture('facts.jsonl', [
+    JSON.stringify({ type: 'custom-title', customTitle: 'Facts', sessionId: 'sess-f', cwd: '/home/u/app' }),
+    userLine('please report the facts of this session', { timestamp: '2026-01-01T00:00:00Z' }),
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', usage: { input_tokens: 3, output_tokens: 4 } },
+      { requestId: 'r1', timestamp: '2026-01-01T00:01:00Z' }),
+    assistantLine({ model: '<synthetic>', usage: { input_tokens: 999 } }, { timestamp: '2026-01-01T00:02:00Z' }),
+    assistantLine({ model: 'claude-haiku-4-5' }, { timestamp: '2026-01-01T00:03:00Z' })
+  ]);
+  const facts = await readTranscript(p);
+  assert.deepStrictEqual(structuredClone(facts), facts);
+  assert.deepStrictEqual(facts, {
+    sessionId: 'sess-f',
+    sessionName: 'Facts',
+    cwd: '/home/u/app',
+    firstTimestamp: Date.parse('2026-01-01T00:00:00Z'),
+    lastTimestamp: Date.parse('2026-01-01T00:03:00Z'),
+    summary: 'please report the facts of this session',
+    models: ['claude-sonnet-5', 'claude-haiku-4-5'],
+    userMessageCount: 1,
+    durationMs: 180000,
+    messages: [
+      {
+        key: 'm1:r1', model: 'claude-sonnet-5', timestamp: Date.parse('2026-01-01T00:01:00Z'), synthetic: false, toolCalls: 0,
+        usage: { input: 3, output: 4, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }
+      },
+      { key: null, model: '<synthetic>', timestamp: null, synthetic: true, toolCalls: 0, usage: null },
+      { key: null, model: 'claude-haiku-4-5', timestamp: null, synthetic: false, toolCalls: 0, usage: null }
+    ]
+  });
+});
+
+test('readTranscript: a message over several lines is one fact with its last usage', async () => {
+  const line = (output, content, minute) => assistantLine(
+    {
+      id: 'm1', model: 'claude-sonnet-5', content,
+      usage: {
+        input_tokens: 10, output_tokens: output, cache_read_input_tokens: 20, cache_creation_input_tokens: 30,
+        cache_creation: { ephemeral_1h_input_tokens: 25 }
+      }
+    },
+    { requestId: 'r1', timestamp: `2026-01-01T00:0${minute}:00Z` });
+  const p = writeFixture('multiline.jsonl', [
+    line(1, [toolUse('t1')], 1),
+    line(2, [toolUse('t1'), toolUse('t2')], 2),
+    line(9, [{ type: 'text', text: 'done' }], 3)
+  ]);
+  const { messages } = await readTranscript(p);
+  assert.deepStrictEqual(messages, [{
+    key: 'm1:r1', model: 'claude-sonnet-5', timestamp: Date.parse('2026-01-01T00:03:00Z'), synthetic: false, toolCalls: 2,
+    usage: { input: 10, output: 9, cacheRead: 20, cacheWrite: 30, cacheWrite1h: 25 }
+  }]);
+});
+
+test('readTranscript: ignores a half-written last line and counts the rest', async () => {
+  const p = path.join(tmpDir, 'halfwritten.jsonl');
+  fs.writeFileSync(p, [
+    userLine('a session that is still being written'),
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', usage: { output_tokens: 7 } }),
+    '{"type":"assistant","message":{"id":"m2","usage":{"output_'
+  ].join('\n'));
+  const facts = await readTranscript(p);
+  assert.strictEqual(facts.userMessageCount, 1);
+  assert.deepStrictEqual(facts.messages.map(m => m.usage.output), [7]);
+});
+
+test('readTranscript: writes no file and calls no pricing function', async (t) => {
+  const p = writeFixture('readonly.jsonl', [
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', usage: { input_tokens: 1 } })
+  ]);
+  const forbidden = [
+    [cost, 'calculateMessageCost'], [cost, 'calculateTimeSaved'],
+    [pricing, 'getPricing'], [pricing, 'init'],
+    [fs, 'writeFileSync'], [fs, 'appendFileSync'], [fs, 'renameSync'], [fs, 'createWriteStream'],
+    [fs.promises, 'writeFile'], [fs.promises, 'appendFile'], [fs.promises, 'rename']
+  ].map(([object, name]) => t.mock.method(object, name));
+
+  await readTranscript(p);
+
+  assert.deepStrictEqual(forbidden.map(f => f.mock.callCount()), forbidden.map(() => 0));
+});
+
+describe('priceMessage', () => {
+  before(() => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, 'pricing-'));
+    const seedPath = path.join(dir, 'seed.json');
+    fs.writeFileSync(seedPath, JSON.stringify({ entries: [
+      { effectiveFrom: '2025-01-01', prices: { 'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125,
+        above100k: { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 } } } },
+      { effectiveFrom: '2026-09-01', prices: { 'claude-haiku-5-5': { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } } }
+    ] }));
+    pricing.init({ historyPath: path.join(dir, 'history.json'), seedPath });
+    pricing._setConfigForTest({});
+  });
+  after(() => pricing._resetForTesting());
+
+  test('matches calculateMessageCost for a long prompt with one-hour cache writes', async () => {
+    const usage = {
+      input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 60_000, cache_creation_input_tokens: 50_000,
+      cache_creation: { ephemeral_1h_input_tokens: 10_000 }
+    };
+    const timestamp = '2026-08-01T00:00:00Z';
+    const p = writeFixture('priced.jsonl', [
+      assistantLine({ id: 'm1', model: 'claude-haiku-5-5', usage }, { timestamp })
+    ]);
+    const [message] = (await readTranscript(p)).messages;
+    const expected = cost.calculateMessageCost(usage, 'claude-haiku-5-5', Date.parse(timestamp));
+    assert.ok(expected > 0);
+    assert.strictEqual(priceMessage(message), expected);
+  });
+
+  test('a message without usage costs nothing', () => {
+    assert.strictEqual(priceMessage({ model: 'claude-haiku-5-5', timestamp: null, usage: null }), 0);
+  });
 });

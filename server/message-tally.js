@@ -9,7 +9,7 @@ function tallyMessage(metrics, message, sign = 1) {
   metrics.messageCount += sign;
   if (message.synthetic) return;
   metrics.turnCount += sign;
-  metrics.toolCallCount += sign * message.toolCalls.size;
+  metrics.toolCallCount += sign * message.toolCalls;
 
   if (!message.usage) return;
   metrics.totalInputTokens += sign * message.usage.input;
