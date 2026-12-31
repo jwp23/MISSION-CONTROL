@@ -1344,10 +1344,10 @@ function App() {
     };
 
     const loadStats = (url, setData, setCost) => load(url,
-      data => { setData(data); setCost(data.totalCost ?? NaN); },
+      data => { setData(data); setCost(data.totalCost ?? Number.NaN); },
       err => {
         console.error(err);
-        if (!cancelled) setCost(NaN);
+        if (!cancelled) setCost(Number.NaN);
       });
 
     setSpend(null);
@@ -1378,10 +1378,10 @@ function App() {
     const load = (url, setCost) => {
       fetch(url)
         .then(r => r.json())
-        .then(data => { if (!cancelled) setCost(data.totalCost ?? NaN); })
+        .then(data => { if (!cancelled) setCost(data.totalCost ?? Number.NaN); })
         .catch(err => {
           console.error(err);
-          if (!cancelled) setCost(NaN);
+          if (!cancelled) setCost(Number.NaN);
         });
     };
 
