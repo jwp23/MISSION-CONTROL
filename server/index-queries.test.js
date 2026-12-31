@@ -361,135 +361,171 @@ describe('session queries over a mixed index', () => {
   });
 
   // Every kind of limit, alone and together, with what is in it. Projects are largest first and models in the
-  // order they are met. `sums` are in the order of SUMS, `models` have their tokens, and `days` are how many,
-  // the first, the last, and the sessions on them
+  // order they are met, those of subagents too. `sums` are in the order of SUMS, `models` have their tokens, and
+  // `days` are how many, the first, the last, and the sessions on them
   const SCOPES = [
-  [{}, {
-    sums: [60, 7, 1580, 86360, 158000, 1132700, 263, 158, 57, 217, 84, 252],
-    models: { [SONNET]: 32920, [HAIKU]: 122930, [OPUS]: 30710, 'Claude-Test': 29690, 'claude-test': 29690 },
-    projects: { 'work/tool': 13, 'work/app': 12, 'play/app': 11, 'play/Zoo': 11, 'play/élan': 11, '(temp)': 1, '(cowork)': 1 },
-    machines: { Attic: 19, desk: 22, laptop: 19 },
-    days: [40, '2026-01-01', '2026-02-09', 59]
-  }],
-  [{ project: 'work/app' }, {
-    sums: [12, 1, 330, 17350, 33000, 192020, 52, 33, 12, 45, 18, 54],
-    models: { [SONNET]: 12670, [HAIKU]: 19980, [OPUS]: 18030 },
-    projects: { 'work/app': 12 },
-    machines: { Attic: 4, desk: 4, laptop: 4 },
-    days: [8, '2026-01-01', '2026-02-05', 12]
-  }],
-  [{ project: 'work/tool' }, {
-    sums: [13, 1, 340, 17460, 34000, 225960, 59, 34, 12, 47, 18, 54],
-    models: { [OPUS]: 12680, [HAIKU]: 38010, [SONNET]: 1110 },
-    projects: { 'work/tool': 13 },
-    machines: { Attic: 4, desk: 5, laptop: 4 },
-    days: [9, '2026-01-02', '2026-02-06', 13]
-  }],
-  [{ project: 'play/app' }, {
-    sums: [11, 1, 310, 17250, 31000, 242960, 46, 31, 12, 42, 17, 51],
-    models: { [HAIKU]: 30530, 'Claude-Test': 18030 },
-    projects: { 'play/app': 11 },
-    machines: { Attic: 4, desk: 3, laptop: 4 },
-    days: [8, '2026-01-03', '2026-02-07', 11]
-  }],
-  [{ project: 'play/Zoo' }, {
-    sums: [11, 1, 300, 17150, 30000, 267220, 55, 30, 11, 41, 16, 48],
-    models: { 'Claude-Test': 11660, [HAIKU]: 17760, 'claude-test': 18030 },
-    projects: { 'play/Zoo': 11 },
-    machines: { Attic: 4, desk: 4, laptop: 3 },
-    days: [8, '2026-01-04', '2026-02-08', 11]
-  }],
-  [{ project: 'play/élan' }, {
-    sums: [11, 1, 290, 17050, 29000, 201330, 50, 29, 10, 40, 15, 45],
-    models: { 'claude-test': 11660, [HAIKU]: 16650, [SONNET]: 18030 },
-    projects: { 'play/élan': 11 },
-    machines: { Attic: 3, desk: 4, laptop: 4 },
-    days: [8, '2026-01-05', '2026-02-09', 11]
-  }],
-  [{ project: '(cowork)' }, {
-    sums: [1, 1, 10, 100, 1000, 3210, 1, 1, 0, 2, 0, 0],
-    models: { [SONNET]: 1110 },
-    projects: { '(cowork)': 1 },
-    machines: { desk: 1 },
-    days: [1, '2026-01-04', '2026-01-04', 1]
-  }],
-  [{ project: 'nowhere' }, {
-    sums: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    models: {},
-    projects: {},
-    machines: {},
-    days: [0, undefined, undefined, 0]
-  }],
-  [{ machine: 'desk' }, {
-    sums: [22, 7, 550, 29050, 55000, 388570, 90, 55, 0, 76, 29, 87],
-    models: { [SONNET]: 12400, [HAIKU]: 41380, [OPUS]: 10310, 'Claude-Test': 10190, 'claude-test': 10320 },
-    projects: { 'work/tool': 5, 'work/app': 4, 'play/Zoo': 4, 'play/élan': 4, 'play/app': 3, '(temp)': 1, '(cowork)': 1 },
-    machines: { desk: 22 },
-    days: [20, '2026-01-01', '2026-02-09', 21]
-  }],
-  [{ machine: 'laptop' }, {
-    sums: [19, 5, 520, 28720, 52000, 375400, 87, 52, 19, 71, 28, 84],
-    models: { [SONNET]: 10250, [HAIKU]: 41320, [OPUS]: 10220, 'Claude-Test': 9220, 'claude-test': 10230 },
-    projects: { 'work/app': 4, 'work/tool': 4, 'play/app': 4, 'play/élan': 4, 'play/Zoo': 3 },
-    machines: { laptop: 19 },
-    days: [19, '2026-01-01', '2026-02-07', 19]
-  }],
-  [{ machine: 'Attic' }, {
-    sums: [19, 5, 510, 28590, 51000, 368730, 86, 51, 38, 70, 27, 81],
-    models: { [SONNET]: 10270, [HAIKU]: 40230, [OPUS]: 10180, 'Claude-Test': 10280, 'claude-test': 9140 },
-    projects: { 'work/app': 4, 'work/tool': 4, 'play/app': 4, 'play/Zoo': 4, 'play/élan': 3 },
-    machines: { Attic: 19 },
-    days: [19, '2026-01-02', '2026-02-08', 19]
-  }],
-  [{ machine: 'spare' }, {
-    sums: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    models: {},
-    projects: {},
-    machines: {},
-    days: [0, undefined, undefined, 0]
-  }],
-  [{ from: '2026-01-05' }, {
-    sums: [50, 5, 1350, 74660, 135000, 988590, 231, 135, 50, 185, 72, 216],
-    models: { [SONNET]: 29720, [HAIKU]: 107480, [OPUS]: 16580, 'Claude-Test': 27540, 'claude-test': 29690 },
-    projects: { 'work/tool': 11, 'play/élan': 11, 'work/app': 10, 'play/app': 9, 'play/Zoo': 9 },
-    machines: { Attic: 17, desk: 17, laptop: 16 },
-    days: [36, '2026-01-05', '2026-02-09', 50]
-  }],
-  [{ to: '2026-01-05' }, {
-    sums: [12, 6, 280, 21840, 28000, 187680, 51, 28, 10, 40, 12, 36],
-    models: { [OPUS]: 14130, [HAIKU]: 15450, 'claude-test': 2060, [SONNET]: 16330, 'Claude-Test': 2150 },
-    projects: { 'work/tool': 3, 'play/app': 2, 'play/élan': 2, 'work/app': 2, 'play/Zoo': 2, '(cowork)': 1 },
-    machines: { Attic: 3, desk: 5, laptop: 4 },
-    days: [5, '2026-01-01', '2026-01-05', 12]
-  }],
-  [{ from: '2026-01-05', to: '2026-01-20' }, {
-    sums: [30, 5, 800, 45710, 80000, 596400, 142, 80, 30, 110, 42, 126],
-    models: { [SONNET]: 19450, [HAIKU]: 63940, [OPUS]: 6270, 'Claude-Test': 17370, 'claude-test': 19480 },
-    projects: { 'work/tool': 7, 'play/élan': 7, 'work/app': 6, 'play/app': 5, 'play/Zoo': 5 },
-    machines: { Attic: 10, desk: 10, laptop: 10 },
-    days: [16, '2026-01-05', '2026-01-20', 30]
-  }],
-  [{ from: '2026-01-05', to: '2026-01-20', tz: 'America/Los_Angeles' }, {
-    sums: [28, 5, 770, 40660, 77000, 575040, 132, 77, 29, 105, 42, 126],
-    models: { [SONNET]: 7420, [OPUS]: 12280, [HAIKU]: 63940, 'Claude-Test': 17370, 'claude-test': 17420 },
-    projects: { 'work/app': 7, 'work/tool': 6, 'play/app': 5, 'play/Zoo': 5, 'play/élan': 5 },
-    machines: { Attic: 10, desk: 9, laptop: 9 },
-    days: [16, '2026-01-05', '2026-01-20', 28]
-  }],
-  [{ tz: 'Asia/Tokyo' }, {
-    sums: [60, 7, 1580, 86360, 158000, 1132700, 263, 158, 57, 217, 84, 252],
-    models: { [SONNET]: 32920, [HAIKU]: 122930, [OPUS]: 30710, 'Claude-Test': 29690, 'claude-test': 29690 },
-    projects: { 'work/tool': 13, 'work/app': 12, 'play/app': 11, 'play/Zoo': 11, 'play/élan': 11, '(temp)': 1, '(cowork)': 1 },
-    machines: { Attic: 19, desk: 22, laptop: 19 },
-    days: [40, '2026-01-01', '2026-02-09', 59]
-  }],
-  [{ from: '2026-01-05', to: '2026-02-01', tz: 'America/Los_Angeles', machine: 'desk', project: 'work/app' }, {
-    sums: [3, 1, 90, 730, 9000, 41870, 6, 9, 0, 12, 6, 18],
-    models: { [SONNET]: 3160, [HAIKU]: 6660 },
-    projects: { 'work/app': 3 },
-    machines: { desk: 3 },
-    days: [3, '2026-01-05', '2026-01-30', 3]
-  }]
+    [{}, {
+      sums: [60, 7, 1580, 86360, 158000, 1132700, 263, 158, 57, 217, 84, 252],
+      models: { [SONNET]: 32920, [HAIKU]: 122930, [OPUS]: 30710, 'Claude-Test': 29690, 'claude-test': 29690 },
+      subagentTokens: { [HAIKU]: 93240 },
+      subagentCounts: { [SONNET]: 84, [HAIKU]: 84 },
+      projects: { 'work/tool': 13, 'work/app': 12, 'play/app': 11, 'play/Zoo': 11, 'play/élan': 11, '(temp)': 1, '(cowork)': 1 },
+      machines: { Attic: 19, desk: 22, laptop: 19 },
+      days: [40, '2026-01-01', '2026-02-09', 59]
+    }],
+    [{ project: 'work/app' }, {
+      sums: [12, 1, 330, 17350, 33000, 192020, 52, 33, 12, 45, 18, 54],
+      models: { [SONNET]: 12670, [HAIKU]: 19980, [OPUS]: 18030 },
+      subagentTokens: { [HAIKU]: 19980 },
+      subagentCounts: { [SONNET]: 18, [HAIKU]: 18 },
+      projects: { 'work/app': 12 },
+      machines: { Attic: 4, desk: 4, laptop: 4 },
+      days: [8, '2026-01-01', '2026-02-05', 12]
+    }],
+    [{ project: 'work/tool' }, {
+      sums: [13, 1, 340, 17460, 34000, 225960, 59, 34, 12, 47, 18, 54],
+      models: { [OPUS]: 12680, [HAIKU]: 38010, [SONNET]: 1110 },
+      subagentTokens: { [HAIKU]: 19980 },
+      subagentCounts: { [SONNET]: 18, [HAIKU]: 18 },
+      projects: { 'work/tool': 13 },
+      machines: { Attic: 4, desk: 5, laptop: 4 },
+      days: [9, '2026-01-02', '2026-02-06', 13]
+    }],
+    [{ project: 'play/app' }, {
+      sums: [11, 1, 310, 17250, 31000, 242960, 46, 31, 12, 42, 17, 51],
+      models: { [HAIKU]: 30530, 'Claude-Test': 18030 },
+      subagentTokens: { [HAIKU]: 18870 },
+      subagentCounts: { [SONNET]: 17, [HAIKU]: 17 },
+      projects: { 'play/app': 11 },
+      machines: { Attic: 4, desk: 3, laptop: 4 },
+      days: [8, '2026-01-03', '2026-02-07', 11]
+    }],
+    [{ project: 'play/Zoo' }, {
+      sums: [11, 1, 300, 17150, 30000, 267220, 55, 30, 11, 41, 16, 48],
+      models: { 'Claude-Test': 11660, [HAIKU]: 17760, 'claude-test': 18030 },
+      subagentTokens: { [HAIKU]: 17760 },
+      subagentCounts: { [SONNET]: 16, [HAIKU]: 16 },
+      projects: { 'play/Zoo': 11 },
+      machines: { Attic: 4, desk: 4, laptop: 3 },
+      days: [8, '2026-01-04', '2026-02-08', 11]
+    }],
+    [{ project: 'play/élan' }, {
+      sums: [11, 1, 290, 17050, 29000, 201330, 50, 29, 10, 40, 15, 45],
+      models: { 'claude-test': 11660, [HAIKU]: 16650, [SONNET]: 18030 },
+      subagentTokens: { [HAIKU]: 16650 },
+      subagentCounts: { [SONNET]: 15, [HAIKU]: 15 },
+      projects: { 'play/élan': 11 },
+      machines: { Attic: 3, desk: 4, laptop: 4 },
+      days: [8, '2026-01-05', '2026-02-09', 11]
+    }],
+    [{ project: '(cowork)' }, {
+      sums: [1, 1, 10, 100, 1000, 3210, 1, 1, 0, 2, 0, 0],
+      models: { [SONNET]: 1110 },
+      subagentTokens: {},
+      subagentCounts: {},
+      projects: { '(cowork)': 1 },
+      machines: { desk: 1 },
+      days: [1, '2026-01-04', '2026-01-04', 1]
+    }],
+    [{ project: 'nowhere' }, {
+      sums: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      models: {},
+      subagentTokens: {},
+      subagentCounts: {},
+      projects: {},
+      machines: {},
+      days: [0, undefined, undefined, 0]
+    }],
+    [{ machine: 'desk' }, {
+      sums: [22, 7, 550, 29050, 55000, 388570, 90, 55, 0, 76, 29, 87],
+      models: { [SONNET]: 12400, [HAIKU]: 41380, [OPUS]: 10310, 'Claude-Test': 10190, 'claude-test': 10320 },
+      subagentTokens: { [HAIKU]: 32190 },
+      subagentCounts: { [SONNET]: 29, [HAIKU]: 29 },
+      projects: { 'work/tool': 5, 'work/app': 4, 'play/Zoo': 4, 'play/élan': 4, 'play/app': 3, '(temp)': 1, '(cowork)': 1 },
+      machines: { desk: 22 },
+      days: [20, '2026-01-01', '2026-02-09', 21]
+    }],
+    [{ machine: 'laptop' }, {
+      sums: [19, 5, 520, 28720, 52000, 375400, 87, 52, 19, 71, 28, 84],
+      models: { [SONNET]: 10250, [HAIKU]: 41320, [OPUS]: 10220, 'Claude-Test': 9220, 'claude-test': 10230 },
+      subagentTokens: { [HAIKU]: 31080 },
+      subagentCounts: { [SONNET]: 28, [HAIKU]: 28 },
+      projects: { 'work/app': 4, 'work/tool': 4, 'play/app': 4, 'play/élan': 4, 'play/Zoo': 3 },
+      machines: { laptop: 19 },
+      days: [19, '2026-01-01', '2026-02-07', 19]
+    }],
+    [{ machine: 'Attic' }, {
+      sums: [19, 5, 510, 28590, 51000, 368730, 86, 51, 38, 70, 27, 81],
+      models: { [SONNET]: 10270, [HAIKU]: 40230, [OPUS]: 10180, 'Claude-Test': 10280, 'claude-test': 9140 },
+      subagentTokens: { [HAIKU]: 29970 },
+      subagentCounts: { [SONNET]: 27, [HAIKU]: 27 },
+      projects: { 'work/app': 4, 'work/tool': 4, 'play/app': 4, 'play/Zoo': 4, 'play/élan': 3 },
+      machines: { Attic: 19 },
+      days: [19, '2026-01-02', '2026-02-08', 19]
+    }],
+    [{ machine: 'spare' }, {
+      sums: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      models: {},
+      subagentTokens: {},
+      subagentCounts: {},
+      projects: {},
+      machines: {},
+      days: [0, undefined, undefined, 0]
+    }],
+    [{ from: '2026-01-05' }, {
+      sums: [50, 5, 1350, 74660, 135000, 988590, 231, 135, 50, 185, 72, 216],
+      models: { [SONNET]: 29720, [HAIKU]: 107480, [OPUS]: 16580, 'Claude-Test': 27540, 'claude-test': 29690 },
+      subagentTokens: { [HAIKU]: 79920 },
+      subagentCounts: { [SONNET]: 72, [HAIKU]: 72 },
+      projects: { 'work/tool': 11, 'play/élan': 11, 'work/app': 10, 'play/app': 9, 'play/Zoo': 9 },
+      machines: { Attic: 17, desk: 17, laptop: 16 },
+      days: [36, '2026-01-05', '2026-02-09', 50]
+    }],
+    [{ to: '2026-01-05' }, {
+      sums: [12, 6, 280, 21840, 28000, 187680, 51, 28, 10, 40, 12, 36],
+      models: { [OPUS]: 14130, [HAIKU]: 15450, 'claude-test': 2060, [SONNET]: 16330, 'Claude-Test': 2150 },
+      subagentTokens: { [HAIKU]: 13320 },
+      subagentCounts: { [SONNET]: 12, [HAIKU]: 12 },
+      projects: { 'work/tool': 3, 'play/app': 2, 'play/élan': 2, 'work/app': 2, 'play/Zoo': 2, '(cowork)': 1 },
+      machines: { Attic: 3, desk: 5, laptop: 4 },
+      days: [5, '2026-01-01', '2026-01-05', 12]
+    }],
+    [{ from: '2026-01-05', to: '2026-01-20' }, {
+      sums: [30, 5, 800, 45710, 80000, 596400, 142, 80, 30, 110, 42, 126],
+      models: { [SONNET]: 19450, [HAIKU]: 63940, [OPUS]: 6270, 'Claude-Test': 17370, 'claude-test': 19480 },
+      subagentTokens: { [HAIKU]: 46620 },
+      subagentCounts: { [SONNET]: 42, [HAIKU]: 42 },
+      projects: { 'work/tool': 7, 'play/élan': 7, 'work/app': 6, 'play/app': 5, 'play/Zoo': 5 },
+      machines: { Attic: 10, desk: 10, laptop: 10 },
+      days: [16, '2026-01-05', '2026-01-20', 30]
+    }],
+    [{ from: '2026-01-05', to: '2026-01-20', tz: 'America/Los_Angeles' }, {
+      sums: [28, 5, 770, 40660, 77000, 575040, 132, 77, 29, 105, 42, 126],
+      models: { [SONNET]: 7420, [OPUS]: 12280, [HAIKU]: 63940, 'Claude-Test': 17370, 'claude-test': 17420 },
+      subagentTokens: { [HAIKU]: 46620 },
+      subagentCounts: { [SONNET]: 42, [HAIKU]: 42 },
+      projects: { 'work/app': 7, 'work/tool': 6, 'play/app': 5, 'play/Zoo': 5, 'play/élan': 5 },
+      machines: { Attic: 10, desk: 9, laptop: 9 },
+      days: [16, '2026-01-05', '2026-01-20', 28]
+    }],
+    [{ tz: 'Asia/Tokyo' }, {
+      sums: [60, 7, 1580, 86360, 158000, 1132700, 263, 158, 57, 217, 84, 252],
+      models: { [SONNET]: 32920, [HAIKU]: 122930, [OPUS]: 30710, 'Claude-Test': 29690, 'claude-test': 29690 },
+      subagentTokens: { [HAIKU]: 93240 },
+      subagentCounts: { [SONNET]: 84, [HAIKU]: 84 },
+      projects: { 'work/tool': 13, 'work/app': 12, 'play/app': 11, 'play/Zoo': 11, 'play/élan': 11, '(temp)': 1, '(cowork)': 1 },
+      machines: { Attic: 19, desk: 22, laptop: 19 },
+      days: [40, '2026-01-01', '2026-02-09', 59]
+    }],
+    [{ from: '2026-01-05', to: '2026-02-01', tz: 'America/Los_Angeles', machine: 'desk', project: 'work/app' }, {
+      sums: [3, 1, 90, 730, 9000, 41870, 6, 9, 0, 12, 6, 18],
+      models: { [SONNET]: 3160, [HAIKU]: 6660 },
+      subagentTokens: { [HAIKU]: 6660 },
+      subagentCounts: { [SONNET]: 6, [HAIKU]: 6 },
+      projects: { 'work/app': 3 },
+      machines: { desk: 3 },
+      days: [3, '2026-01-05', '2026-01-30', 3]
+    }]
   ];
   const SUMS = ['sessionCount', 'projectCount', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens',
     'microdollars', 'minutes', 'totalTurns', 'totalToolCalls', 'totalMessages', 'totalSubagentCount', 'subagentMinutes'];
@@ -521,6 +557,8 @@ describe('session queries over a mixed index', () => {
       };
       assert.deepEqual(SUMS.map((name) => inUnits[name]), expected.sums);
       assert.deepEqual(Object.entries(all.tokensByModel).map(([model, t]) => [model, tokensOf(t)]), Object.entries(expected.models));
+      assert.deepEqual(Object.entries(all.subagentTokensByModel).map(([model, t]) => [model, tokensOf(t)]), Object.entries(expected.subagentTokens));
+      assert.deepEqual(Object.entries(all.subagentCountByModel), Object.entries(expected.subagentCounts));
       assert.equal(all.timeSavedMs, all.totalDurationMs * (MULTIPLIER - 1));
       assert.deepEqual(sessionsBy(projects, 'key'), Object.entries(expected.projects));
       assert.deepEqual(sessionsBy(machines, 'machine'), Object.entries(expected.machines));
@@ -529,6 +567,7 @@ describe('session queries over a mixed index', () => {
       // The parts add up to the whole
       for (const rows of [projects, machines]) {
         if (rows.length > 0) assertSame(addUp(rows.map((row) => row.aggregate)), aggregate);
+        if (rows.length === 1) assertSameOrder(rows[0].aggregate, aggregate);
       }
       if (days.length > 0) {
         const { sessions, ...charted } = addUp(days.map(({ date, ...day }) => day));
@@ -738,6 +777,18 @@ describe('totals over small trees', () => {
     withSubagents('two', HAIKU, SONNET);
     await pricedIndex();
     assert.deepEqual(allTotals().subagentTokensByModel, { [SONNET]: tokens(1000, 400), [HAIKU]: tokens(500, 200) });
+  });
+
+  it('lists the models of subagents in the order subagents used them, not the main sessions', async () => {
+    const one = session('one', [user('one', 0), using('m1', 1, HAIKU, 1, 1)], { mtime: 9 });
+    subagent(one, 'agent-1', [using('m2', 1, SONNET, 1, 1)]);
+    const two = session('two', [user('two', 0)]);
+    subagent(two, 'agent-1', [using('m3', 1, HAIKU, 1, 1)]);
+    await pricedIndex();
+    const all = allTotals();
+    assert.deepEqual(Object.keys(all.tokensByModel), [HAIKU, SONNET]);
+    assert.deepEqual(Object.keys(all.subagentTokensByModel), [SONNET, HAIKU]);
+    assert.deepEqual(Object.keys(all.subagentCountByModel), [SONNET, HAIKU]);
   });
 
   it('has no subagents in total when no session has any', async () => {
