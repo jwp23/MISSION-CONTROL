@@ -1,24 +1,6 @@
 const fs = require('node:fs');
 const readline = require('node:readline');
 const cost = require('./cost');
-const { tallyMessage } = require('./message-tally');
-
-/**
- * Pick the model with the highest total token usage.
- * Falls back to the first model seen if no token data.
- */
-function pickPrimaryModel(tokensByModel, models) {
-  const entries = Object.entries(tokensByModel);
-  if (entries.length > 0) {
-    const sorted = entries.toSorted((a, b) => {
-      const totalA = a[1].input + a[1].output + a[1].cacheRead + a[1].cacheWrite;
-      const totalB = b[1].input + b[1].output + b[1].cacheRead + b[1].cacheWrite;
-      return totalB - totalA;
-    });
-    return sorted[0][0];
-  }
-  return models[0] ?? 'unknown';
-}
 
 /**
  * Track earliest/latest entry timestamps on the session state
@@ -265,59 +247,6 @@ async function readTranscript(filePath) {
 }
 
 /**
- * Parse a session JSONL file and extract metrics
- * Returns: { sessionId, metrics, summary, timestamps, models, messages }
- */
-async function parseSessionFile(filePath) {
-  const facts = await readTranscript(filePath);
-  const metrics = {
-    totalInputTokens: 0,
-    totalOutputTokens: 0,
-    totalCacheReadTokens: 0,
-    totalCacheWriteTokens: 0,
-    totalCost: 0,
-    totalDurationMs: facts.durationMs,
-    turnCount: 0,
-    toolCallCount: 0,
-    messageCount: facts.userMessageCount,
-    tokensByModel: {}
-  };
-
-  const messages = new Map();
-  for (const fact of facts.messages) {
-    const message = {
-      model: fact.model,
-      synthetic: fact.synthetic,
-      toolCalls: fact.toolCalls,
-      usage: fact.usage && {
-        input: fact.usage.input,
-        output: fact.usage.output,
-        cacheRead: fact.usage.cacheRead,
-        cacheWrite: fact.usage.cacheWrite,
-        cost: priceMessage(fact)
-      }
-    };
-    messages.set(fact.key ?? Symbol('message'), message);
-    tallyMessage(metrics, message);
-  }
-
-  return {
-    sessionId: facts.sessionId,
-    sessionName: facts.sessionName,
-    cwd: facts.cwd,
-    filePath,
-    summary: facts.summary,
-    firstTimestamp: facts.firstTimestamp,
-    lastTimestamp: facts.lastTimestamp,
-    models: facts.models,
-    primaryModel: pickPrimaryModel(metrics.tokensByModel, facts.models),
-    metrics,
-    messages,
-    timeSaved: cost.calculateTimeSaved(metrics.totalDurationMs)
-  };
-}
-
-/**
  * Build the "goal" line from the user's first messages
  */
 function buildGoal(userMessages) {
@@ -407,4 +336,4 @@ async function buildHistoryIndex(historyPath) {
   return index;
 }
 
-module.exports = { parseSessionFile, readTranscript, priceMessage, buildHistoryIndex };
+module.exports = { readTranscript, priceMessage, buildHistoryIndex };

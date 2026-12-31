@@ -28,11 +28,4 @@ function tallyModel(byModel, { model, usage }, sign) {
   if (!totals.input && !totals.output && !totals.cacheRead && !totals.cacheWrite) delete byModel[model];
 }
 
-/** A copy of the metrics with these messages removed; the original is untouched. */
-function withoutMessages(metrics, messages) {
-  const result = structuredClone(metrics);
-  for (const message of messages) tallyMessage(result, message, -1);
-  return result;
-}
-
-module.exports = { tallyMessage, withoutMessages };
+module.exports = { tallyMessage };

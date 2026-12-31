@@ -223,6 +223,128 @@ describe('refreshing the index', () => {
   });
 });
 
+describe('the sessions of every source', () => {
+  const rows = ({ db }) => db.prepare('SELECT * FROM sessions ORDER BY session_id, machine').all();
+  const startedIn = (cwd, id) => [{ ...user(id, 0), cwd }, reply(`m-${id}`, 1)];
+
+  it('carry their machine, and one project across machines', async () => {
+    session('a', startedIn('/home/u/workspace/app', 'a'), { machine: 'linux-box' });
+    session('b', startedIn('/Users/u/workspace/app', 'b'), { machine: 'mac-box' });
+
+    assert.deepEqual(rows(await builtIndex()).map((row) => [row.session_id, row.machine, row.project_key, row.project_name]),
+      [['a', 'linux-box', 'workspace/app', 'app'], ['b', 'mac-box', 'workspace/app', 'app']]);
+  });
+
+  it('are kept apart when two machines hold the same id', async () => {
+    for (const machine of ['m1', 'm2']) session('dup', startedIn('/home/u/p', 'dup'), { machine });
+
+    assert.deepEqual(rows(await builtIndex()).map((row) => [row.session_id, row.machine]), [['dup', 'm1'], ['dup', 'm2']]);
+  });
+
+  it('take a summary from the history of their own machine', async () => {
+    for (const machine of ['m1', 'm2']) session(machine, [user('hist', 0, 'Short goal')], { machine });
+    writeHistory([['hist', 'A much longer summary from history that wins']], 'm1');
+
+    assert.deepEqual(rows(await builtIndex()).map((row) => row.summary), ['A much longer summary from history that wins', 'Short goal']);
+  });
+
+  it('are in (temp) when they ran outside a home folder', async () => {
+    session('a', startedIn('/tmp/x', 'a'));
+
+    const [row] = rows(await builtIndex());
+    assert.deepEqual([row.project_key, row.project_name], ['(temp)', '(temp)']);
+  });
+
+  it('include a subagent transcript that grew', async () => {
+    const a = session('a', [user('a', 0), reply('m1', 1)]);
+    const agent = subagent(a, 'agent-1', [user('a', 1), reply('m2', 2)]);
+    const index = await builtIndex();
+
+    appendLine(agent, reply('m3', 3, { output: 7 }));
+
+    assert.equal((await refresh(index)).parsed, 1);
+    assert.deepEqual(rows(index).map((row) => row.output), [207]);
+    await assertLikeNewBuild(index);
+  });
+
+  it('stay in an index while another one reads a single folder', async () => {
+    session('a', startedIn('/home/u/p', 'a'));
+    session('b', startedIn('/home/u/q', 'b'), { project: '-home-u-q' });
+    const index = await builtIndex();
+    const before = content(index);
+
+    const other = openAt();
+    const [source] = sourcesOnDisk();
+    await refreshIndex(other, { sources: [{ ...source, folders: ['-home-u-q'] }] });
+
+    assert.deepEqual(rows(other).map((row) => row.session_id), ['b']);
+    assert.deepEqual(content(index), before);
+  });
+});
+
+describe('Cowork sessions', () => {
+  const ID = '2215a08d';
+  const lines = [user('run', 0, 'Draft the quarterly report from the attached folder'), reply('m1', 1, { output: 20 })];
+  const rows = ({ db }) => db.prepare('SELECT * FROM sessions').all();
+
+  it('have the name and project of their metadata', async () => {
+    coworkSession(ID, { title: 'Quarterly report', userSelectedFolders: ['/Users/joe/workspace/reports'] }, lines);
+
+    const [row, ...others] = rows(await builtIndex({ localMachine: null }));
+
+    assert.deepEqual(others, []);
+    assert.deepEqual([row.source, row.session_id, row.session_name, row.cwd, row.project_key, row.project_name, row.machine, row.output],
+      ['cowork', 'run', 'Quarterly report', '/Users/joe/workspace/reports', 'workspace/reports', 'reports', null, 20]);
+  });
+
+  it('are on the machine of their source', async () => {
+    coworkSession(ID, { title: 'Named machine', userSelectedFolders: [] }, lines);
+
+    assert.equal(rows(await builtIndex({ localMachine: 'oryxp-9' }))[0].machine, 'oryxp-9');
+  });
+
+  it('are read once, and forgotten when their metadata is gone', async () => {
+    coworkSession(ID, { title: 'Kept', userSelectedFolders: [] }, lines);
+    const index = await builtIndex();
+    assert.equal((await refresh(index)).parsed, 0);
+    assert.equal(rows(index).length, 1);
+
+    fs.rmSync(path.join(machineDir('cowork'), 'account', 'org', `local_${ID}-meta.json`));
+
+    assert.equal((await refresh(index)).removed, 1);
+    assert.deepEqual(rows(index), []);
+  });
+
+  it('are in (cowork) without an attached folder', async () => {
+    coworkSession(ID, { title: 'Scratch', userSelectedFolders: [] }, lines);
+
+    const [row] = rows(await builtIndex());
+    assert.deepEqual([row.cwd, row.project_key, row.project_name], [null, '(cowork)', '(cowork)']);
+  });
+
+  it('are skipped, logging one line, when their metadata cannot be read', async () => {
+    coworkSession(ID, {}, lines);
+    fs.writeFileSync(path.join(machineDir('cowork'), 'account', 'org', `local_${ID}-meta.json`), '{not json');
+
+    assert.deepEqual(rows(await builtIndex()), []);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /Skipping Cowork session/);
+  });
+
+  it('need a transcript', async () => {
+    coworkMeta(ID, { title: 'Gone', userSelectedFolders: [] });
+
+    assert.deepEqual(rows(await builtIndex()), []);
+  });
+
+  it('are none when the Cowork folder is missing', async () => {
+    const index = openAt();
+    await refreshIndex(index, { sources: [{ kind: 'cowork', machine: null, projectsDir: machineDir('cowork') }] });
+
+    assert.deepEqual(rows(index), []);
+  });
+});
+
 describe('history text', () => {
   const summaries = (index, files) => files.map((file) => rowOf(index, file).summary);
 

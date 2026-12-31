@@ -124,7 +124,7 @@ const compareText = (a, b) => {
 // File times are compared in whole milliseconds; the path settles the rest
 const byNewestFile = (a, b) => Math.round(b.mtime_ms) - Math.round(a.mtime_ms) || compareText(a.path, b.path);
 
-/** The order in which scanner.js reads sessions: by source, then folder, then newest file. */
+/** The order that decides between level copies: by source, then folder, then newest file. */
 const byScanOrder = (a, b) =>
   (a.kind === 'cowork') - (b.kind === 'cowork')
   || String(a.machine).localeCompare(String(b.machine))
@@ -172,7 +172,7 @@ function chooseWinners(mains, machineOrder) {
   const rank = new Map(machineOrder.map((machine, i) => [machine, i]));
   const preferred = (a, b) => {
     const [rankA, rankB] = [rank.get(a.machine), rank.get(b.machine)];
-    // As in scanner.js, the later copy wins when either machine has no rank
+    // The later copy wins when either machine has no rank
     if (rankA !== rankB) return rankA < rankB ? a : b;
     return (b.last_ts ?? 0) > (a.last_ts ?? 0) ? b : a;
   };
@@ -224,13 +224,15 @@ function messageFromRow(row, fromSubagent) {
 
 /**
  * Totals over a session's files, main one first, the messages they hold by key,
- * and the models with tokens in the order scanner.js meets them: file by file,
+ * and the models with tokens in the order they are met: file by file,
  * and within a file by first use, which a message dropped as a repeat can be.
  */
 function tallySession(files, readMessages) {
   const metrics = {
     totalInputTokens: 0, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalCost: 0,
-    turnCount: 0, toolCallCount: 0, messageCount: 0, tokensByModel: {}, subagentTokensByModel: {}
+    turnCount: 0, toolCallCount: 0, messageCount: 0,
+    // Without a prototype, since a transcript can name a model "constructor"
+    tokensByModel: Object.create(null), subagentTokensByModel: Object.create(null)
   };
   const messages = new Map();
   const modelOrder = new Set();

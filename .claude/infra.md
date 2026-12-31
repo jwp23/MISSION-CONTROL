@@ -6,7 +6,7 @@ Purpose: This file describes the project's technical foundation — hosting, lan
 
 ## What We're Building
 
-- **Programming Language:** JavaScript (Node.js 24.x LTS)
+- **Programming Language:** JavaScript (Node.js 24.x LTS, 24.15 or later)
 - **Main Framework/Tool:** Express 4.x
 - **A Quick Summary:** Local dashboard for monitoring Claude Code sessions — see `prd.md` for full details
 
@@ -47,5 +47,7 @@ Purpose: This file describes the project's technical foundation — hosting, lan
 
 ## Data Storage
 
-- **Data Storage Method:** File-based — reads Claude Code JSONL session files directly; multi-machine transcripts read from the agent-downlink mirror when configured
-- **Schema Details:** No database; config stored in `config.json` (gitignored)
+- **Data Storage Method:** Claude Code JSONL session files are the source of truth, read from the agent-downlink mirror when configured. Parsed sessions are kept in `session-index.db`, a local SQLite index (`node:sqlite`, no npm package)
+- **The index is a cache:** deleting `session-index.db` with its `-wal` and `-shm` files loses nothing but the time to rebuild it; the next server start does so. It is never synced between machines
+- **What cannot be rebuilt** stays in JSON files: WIP marks and edited summaries in `session-state.json`, prices in `pricing-history.json`, config in `config.json` (all gitignored)
+- **Schema Details:** `server/session-index.js`; design in `docs/designs/session-index.md`, decision in `docs/adr/004-sqlite-session-index.md`

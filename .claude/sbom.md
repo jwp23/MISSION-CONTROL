@@ -8,7 +8,8 @@ Purpose: Lists all approved technologies, libraries, and dependencies with their
 
 | Category | Component | Version | Rationale |
 |----------|-----------|---------|-----------|
-| Runtime | Node.js | 24.x LTS | EOL policy — always track current LTS |
+| Runtime | Node.js | 24.x LTS, 24.15 or later | EOL policy — always track current LTS; `node:sqlite` was experimental before 24.15 |
+| Storage | SQLite (`node:sqlite`) | Built into Node.js | Session index (ADR-004); no npm package or native build |
 | Server | Express | ^4.21.0 | Lightweight HTTP framework |
 | File watching | Chokidar | ^3.6.0 | Cross-platform fs.watch wrapper |
 | Frontend (CDN) | React | 19.x | UI library — loaded via esm.sh CDN (React 19 dropped UMD) |

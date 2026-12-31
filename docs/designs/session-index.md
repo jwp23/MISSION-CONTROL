@@ -112,9 +112,9 @@ sorting and search make very deep scrolling unnecessary.
   with those names in the tooltip rather than a total that leaves them out.
 - `/api/stats` gains `localMachine`. The page takes it from there instead of
   from the bead response, so LAUNCH buttons do not wait for bead counts.
-- `/api/beads` never scans transcripts. It uses the sessions already loaded,
-  waiting for a scan only when one is running. A scan therefore also runs at
-  server start, from the first delivery on.
+- `/api/beads` never scans transcripts. It answers from the last completed
+  refresh (see "Refreshing"), and waits for a running one only when the index
+  has never been built. A refresh therefore also runs at server start.
 
 ## The index
 

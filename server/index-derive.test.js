@@ -2,10 +2,12 @@ const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
+const config = require('./config');
+const { duplicateRows } = require('./index-queries');
 const { openIndex, setMeta, transaction } = require('./session-index');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
 const { readTranscript } = require('./parser');
-const scanner = require('./scanner');
+const { listTranscripts } = require('./scanner');
 const {
   SONNET, OPUS, HAIKU, LOCAL, minutes, user, reply, createTree, removeTree, mainPath, subagentPath, write, session,
   subagent, coworkSession, sourcesOnDisk
@@ -20,37 +22,13 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const index of indexes) index.close();
-  scanner.sessionCache.clear();
+  delete config.get().pricing;
   removeTree();
 });
 
-const listTree = () => scanner.listTranscripts(sourcesOnDisk());
+const listTree = () => listTranscripts(sourcesOnDisk());
 
-// --- The two ways to sessions ---
-
-/** Sessions as the in-memory path returns them, in the shape of indexedSessions. */
-async function sessionsInMemory(localMachine, history) {
-  scanner.sessionCache.clear();
-  const byMachine = new Map();
-  for (const { machine, sessionId, display } of history) {
-    byMachine.set(machine, { ...byMachine.get(machine), [sessionId]: { display } });
-  }
-  const discovered = await scanner.discoverSessions(sourcesOnDisk(), byMachine);
-  const { sessions } = scanner.dedupeBySessionId(discovered, { localMachine });
-  const kept = new Map(sessions.map((s) => [s.filePath, s]));
-  const winnerById = new Map(sessions.map((s) => [s.sessionId, s.filePath]));
-  const rows = {};
-  for (const { filePath, sessionId } of discovered) {
-    if (!kept.has(filePath)) {
-      rows[filePath] = { shadowedBy: winnerById.get(sessionId) };
-      continue;
-    }
-    // Messages are not kept per session, and time saved is worked out when read
-    const { messages, timeSaved, modified, ...rest } = kept.get(filePath);
-    rows[filePath] = { source: undefined, subagentCount: undefined, ...rest, modified: modified.getTime() };
-  }
-  return rows;
-}
+// --- Reading sessions from an index ---
 
 const tokens = (input, output, cacheRead, cacheWrite, cost) => ({ input, output, cacheRead, cacheWrite, cost });
 
@@ -113,7 +91,8 @@ function allRows(db) {
   }));
 }
 
-function indexedSessions(db) {
+/** Sessions by path; of a copy that lost, only the path of its winner. */
+function sessionsByPath(db) {
   return Object.fromEntries(Object.entries(allRows(db)).map(([file, { shadowedBy, ...row }]) =>
     [file, shadowedBy ? { shadowedBy } : row]));
 }
@@ -167,13 +146,8 @@ async function buildFromScratch({ localMachine = LOCAL, history } = {}) {
   return db;
 }
 
-/** Build an index of the tree, check it against the in-memory path and return its rows by path. */
-async function checkedSessions({ localMachine = LOCAL, history = [] } = {}) {
-  const db = await buildFromScratch({ localMachine, history });
-  const actual = indexedSessions(db);
-  assertSame(actual, await sessionsInMemory(localMachine, history));
-  return actual;
-}
+/** The sessions of an index built from the tree. */
+const builtSessions = async (options) => sessionsByPath(await buildFromScratch(options));
 
 /** Derive only what changed, and check the outcome against a build from scratch. */
 async function checkedUpdate(db, { localMachine = LOCAL } = {}) {
@@ -181,12 +155,21 @@ async function checkedUpdate(db, { localMachine = LOCAL } = {}) {
   deriveSessions(db, { localMachine, all: false });
   const actual = allRows(db);
   assertSame(actual, allRows(await buildFromScratch({ localMachine })));
-  assertSame(indexedSessions(db), await sessionsInMemory(localMachine, []));
   assert.equal(db.prepare('SELECT count(*) AS n FROM dirty_sessions').get().n, 0);
   return actual;
 }
 
 const output = (row) => row.metrics.totalOutputTokens;
+
+/** Price every model at 1, 2, 3 and 4 dollars per million input, output, cache read and cache write tokens. */
+function setRoundPrices() {
+  config.get().pricing = Object.fromEntries([SONNET, OPUS, HAIKU].map((model) =>
+    [model, { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }]));
+}
+
+/** Token totals with their cost at those prices. */
+const priced = (input, output, cacheRead = 0, cacheWrite = 0) =>
+  tokens(input, output, cacheRead, cacheWrite, (input + 2 * output + 3 * cacheRead + 4 * cacheWrite) / 1e6);
 
 describe('storing a transcript', () => {
   const listing = (filePath) => listTree().find((l) => l.path === filePath);
@@ -228,7 +211,7 @@ describe('storing a transcript', () => {
   });
 });
 
-describe('sessions derived from the index equal those of the in-memory path', () => {
+describe('sessions derived from the index', () => {
   it('for a session on its own, with a name, tools and two models', async () => {
     const a = session('a', [
       user('a', 0), { type: 'custom-title', customTitle: 'Named' },
@@ -236,26 +219,48 @@ describe('sessions derived from the index equal those of the in-memory path', ()
       { type: 'system', subtype: 'turn_duration', durationMs: 4000 }
     ]);
 
-    const row = (await checkedSessions())[a];
+    setRoundPrices();
 
-    assert.equal(row.sessionName, 'Named');
-    assert.equal(row.primaryModel, OPUS);
-    assert.equal(row.projectName, 'app');
-    assert.equal(row.subagentCount, undefined);
-    assert.equal(row.metrics.turnCount, 2);
-    assert.equal(row.metrics.totalDurationMs, 4000);
+    assertSame((await builtSessions())[a], {
+      sessionId: 'a',
+      sessionName: 'Named',
+      cwd: '/home/joe/work/app',
+      filePath: a,
+      summary: 'Please look into item a at minute 0',
+      firstTimestamp: minutes(0),
+      lastTimestamp: minutes(3),
+      models: [SONNET, OPUS],
+      primaryModel: OPUS,
+      machine: LOCAL,
+      source: undefined,
+      projectKey: 'work/app',
+      projectName: 'app',
+      encodedPath: '-work-app',
+      fileSize: fs.statSync(a).size,
+      modified: minutes(0),
+      subagentCount: undefined,
+      metrics: {
+        totalInputTokens: 20, totalOutputTokens: 9150, totalCacheReadTokens: 2000, totalCacheWriteTokens: 0,
+        totalCost: 0.02432, totalDurationMs: 4000, turnCount: 2, toolCallCount: 2, messageCount: 3,
+        tokensByModel: { [SONNET]: priced(10, 150, 1000), [OPUS]: priced(10, 9000, 1000) }
+      }
+    });
   });
 
   it('when a subagent repeats a message of its parent', async () => {
     const a = session('a', [user('a', 0), reply('m1', 1, { tools: 1 })]);
     subagent(a, 'agent-1', [user('a', 1), reply('m1', 1, { tools: 1 }), reply('m2', 2, { output: 7 })]);
 
-    const { metrics } = (await checkedSessions())[a];
+    setRoundPrices();
 
-    assert.equal(metrics.totalOutputTokens, 107);
-    assert.equal(metrics.toolCallCount, 1);
-    assert.equal(metrics.messageCount, 4);
-    assert.equal(metrics.subagentTokensByModel[SONNET].output, 7);
+    assertSame((await builtSessions())[a].metrics, {
+      totalInputTokens: 20, totalOutputTokens: 107, totalCacheReadTokens: 2000, totalCacheWriteTokens: 0,
+      totalCost: 0.006234, totalDurationMs: 60_000, turnCount: 2, toolCallCount: 1, messageCount: 4,
+      tokensByModel: { [SONNET]: priced(20, 107, 2000) },
+      subagentDurationMs: 60_000,
+      subagentTokensByModel: { [SONNET]: priced(10, 7, 1000) },
+      subagentCountByModel: { [SONNET]: 1 }
+    });
   });
 
   it('when two subagents share a message: the newer file holds it, then the lower path', async () => {
@@ -264,7 +269,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     subagent(a, 'agent-2', [user('a', 1), reply('m1', 1, { output: 2 })], 2);
     subagent(a, 'agent-3', [user('a', 1), reply('m2', 1, { output: 20 })], 1);
 
-    const row = (await checkedSessions())[a];
+    const row = (await builtSessions())[a];
 
     assert.equal(output(row), 12);
     assert.equal(row.subagentCount, 3);
@@ -274,7 +279,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const a = session('a', [user('a', 0), reply('m1', 1, { model: OPUS })]);
     subagent(a, 'agent-1', [user('a', 1), reply('m1', 4, { model: OPUS })]);
 
-    const { metrics } = (await checkedSessions())[a];
+    const { metrics } = (await builtSessions())[a];
 
     assert.deepEqual(metrics.subagentCountByModel, { [OPUS]: 1 });
     assert.deepEqual(metrics.subagentTokensByModel, {});
@@ -287,7 +292,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     subagent(a, 'agent-1', [user('a', 1), reply('m2', 1, { model: OPUS, output: 9000 }), reply('m3', 1)], 1);
     subagent(a, 'agent-2', [user('a', 1), reply('m4', 1, { model: HAIKU })], 2);
 
-    const row = (await checkedSessions())[a];
+    const row = (await builtSessions())[a];
 
     assert.deepEqual(row.models, [SONNET, HAIKU, OPUS]);
     assert.equal(row.primaryModel, OPUS);
@@ -296,7 +301,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
   it('when two models are level: the one used first is the primary one', async () => {
     const a = session('a', [user('a', 0), reply('m1', 1, { model: OPUS }), reply('m2', 2)]);
 
-    assert.equal((await checkedSessions())[a].primaryModel, OPUS);
+    assert.equal((await builtSessions())[a].primaryModel, OPUS);
   });
 
   it('when two models are level and a dropped copy has usage that the kept one lacks', async () => {
@@ -308,7 +313,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     subagent(b, 'agent-1', [user('b', 1), { ...dropped, requestId: 'b' }, reply('m4', 2)], 2);
     subagent(b, 'agent-2', [user('b', 1), reply('m5', 3, { model: OPUS })], 1);
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     // A dropped copy sets the order only among models its own file adds tokens for
     assert.deepEqual([a, b].map((file) => rows[file].primaryModel), [OPUS, SONNET]);
@@ -319,7 +324,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const first = session('a', [user('a', 0), copied]);
     const resumed = session('b', [user('b', 1), copied, reply('m2', 6, { output: 7 })]);
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.equal(output(rows[first]), 900);
     assert.equal(output(rows[resumed]), 7);
@@ -336,7 +341,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const resumed = session('b', [user('b', 5)]);
     subagent(resumed, 'agent-1', [user('b', 5), shared, reply('m2', 6, { output: 7 })]);
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.equal(rows[first].metrics.subagentTokensByModel[SONNET].output, 50);
     assert.equal(rows[resumed].metrics.subagentTokensByModel[SONNET].output, 7);
@@ -349,7 +354,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const b = session('b', [user('b', 0), shared, user('b', 3)]);
     const a = session('a', [user('a', 0), shared, user('a', 3)]);
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.deepEqual([a, b, c].map((file) => output(rows[file])), [50, 0, 0]);
   });
@@ -359,8 +364,8 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const desk = session('a', lines, { machine: 'desk' });
     const laptop = session('a', [...lines, reply('m2', 9)], { machine: 'laptop' });
 
-    assert.deepEqual((await checkedSessions({ localMachine: 'desk' }))[laptop], { shadowedBy: desk });
-    assert.deepEqual((await checkedSessions({ localMachine: null }))[desk], { shadowedBy: laptop });
+    assert.deepEqual((await builtSessions({ localMachine: 'desk' }))[laptop], { shadowedBy: desk });
+    assert.deepEqual((await builtSessions({ localMachine: null }))[desk], { shadowedBy: laptop });
   });
 
   it('for one id on three machines: the machine with the newest session wins', async () => {
@@ -370,9 +375,9 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const tower = session('a', lines, { machine: 'tower' });
     session('other', [user('other', 60), reply('m9', 61)], { machine: 'tower' });
 
-    const local = await checkedSessions({ localMachine: 'desk' });
+    const local = await builtSessions({ localMachine: 'desk' });
     assert.deepEqual([local[laptop], local[tower]], [{ shadowedBy: desk }, { shadowedBy: desk }]);
-    const none = await checkedSessions({ localMachine: null });
+    const none = await builtSessions({ localMachine: null });
     assert.deepEqual([none[desk], none[laptop]], [{ shadowedBy: tower }, { shadowedBy: tower }]);
   });
 
@@ -381,17 +386,21 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const laptop = session('a', lines, { machine: 'laptop' });
     const tower = session('a', lines, { machine: 'tower' });
 
-    assert.deepEqual((await checkedSessions({ localMachine: null }))[tower], { shadowedBy: laptop });
+    assert.deepEqual((await builtSessions({ localMachine: null }))[tower], { shadowedBy: laptop });
   });
 
   it('when a machine has no timestamps at all', async () => {
     const lines = [user('a', null), reply('m1', null)];
-    session('a', lines, { machine: 'desk' });
-    session('a', [user('a', 0), reply('m1', 1)], { machine: 'laptop' });
-    session('a', lines, { machine: 'tower' });
+    const desk = session('a', lines, { machine: 'desk' });
+    const laptop = session('a', [user('a', 0), reply('m1', 1)], { machine: 'laptop' });
+    const tower = session('a', lines, { machine: 'tower' });
 
-    await checkedSessions({ localMachine: 'desk' });
-    await checkedSessions({ localMachine: null });
+    // Against a machine without a rank, the copy read last wins
+    for (const localMachine of ['desk', null]) {
+      const rows = await builtSessions({ localMachine });
+      assert.deepEqual([rows[desk], rows[laptop]], [{ shadowedBy: tower }, { shadowedBy: tower }]);
+      assert.equal(output(rows[tower]), 100);
+    }
   });
 
   it('for copies within a machine: latest activity, then folder, newer file and lower path', async () => {
@@ -406,7 +415,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const firstFolder = session('f', lines('folder'), { project: '-work', mtime: 1 });
     const secondFolder = session('f', lines('folder'), { project: '-work-app', mtime: 5 });
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.deepEqual([earlier, older, high, secondFolder].map((file) => rows[file]),
       [later, newer, low, firstFolder].map((shadowedBy) => ({ shadowedBy })));
@@ -419,7 +428,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     fs.utimesSync(low, 1_700_000_000.0001, 1_700_000_000.0001);
     fs.utimesSync(high, 1_700_000_000.0003, 1_700_000_000.0003);
 
-    assert.equal(output((await checkedSessions())[a]), 1);
+    assert.equal(output((await builtSessions())[a]), 1);
   });
 
   it('for a session without an id, which is never a copy', async () => {
@@ -427,7 +436,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const x = session('x', lines, { machine: 'desk' });
     const y = session('y', lines, { machine: 'laptop' });
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.equal(rows[x].sessionId, null);
     assert.deepEqual([output(rows[x]), output(rows[y])], [5, 0]);
@@ -436,7 +445,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
   it('for synthetic messages, which only count as messages', async () => {
     const a = session('a', [user('a', 0), reply('m1', 1, { model: '<synthetic>', tools: 1 })]);
 
-    const row = (await checkedSessions())[a];
+    const row = (await builtSessions())[a];
 
     assert.equal(row.metrics.messageCount, 2);
     assert.equal(row.metrics.turnCount, 0);
@@ -449,7 +458,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const a = session('a', lines('a'));
     const b = session('b', lines('b'));
 
-    const rows = await checkedSessions();
+    const rows = await builtSessions();
 
     assert.deepEqual([output(rows[a]), output(rows[b])], [10, 10]);
   });
@@ -458,7 +467,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const zeros = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
     const a = session('a', [user('a', 0), reply('m1', 1, { usage: null }), reply('m2', 1, { usage: zeros, model: OPUS })]);
 
-    const row = (await checkedSessions())[a];
+    const row = (await builtSessions())[a];
 
     assert.equal(row.metrics.turnCount, 2);
     assert.deepEqual(row.metrics.tokensByModel, {});
@@ -475,7 +484,7 @@ describe('sessions derived from the index equal those of the in-memory path', ()
       { machine: LOCAL, sessionId: 'c', display: 'The history of a different machine' }
     ];
 
-    const rows = await checkedSessions({ history });
+    const rows = await builtSessions({ history });
 
     assert.deepEqual([a, b, other].map((file) => rows[file].summary),
       ['The longer text from the history', 'A goal longer than its history', 'Known elsewhere']);
@@ -487,11 +496,170 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     const loose = coworkSession('bbbbbbbb', {}, [...lines('w2'), { type: 'agent-name', agentName: 'Own name' }]);
     const history = [{ machine: LOCAL, sessionId: 'w1', display: 'History never applies to Cowork' }];
 
-    const rows = await checkedSessions({ history });
+    const rows = await builtSessions({ history });
 
     assert.deepEqual([placed, loose].map((file) => [rows[file].source, rows[file].sessionName, rows[file].cwd, rows[file].projectKey]),
       [['cowork', 'Tidy up', '/Users/joe/notes', 'notes'], ['cowork', 'Own name', null, '(cowork)']]);
     assert.equal(rows[placed].summary, 'Short goal');
+  });
+});
+
+/** A reply without an id and with nothing read from the cache. */
+const uncached = (model, input, output, at = 1) =>
+  reply(null, at, { model, output, usage: { input_tokens: input, cache_read_input_tokens: 0 } });
+
+describe('a session with subagents on other models', () => {
+  let row;
+
+  beforeEach(async () => {
+    const a = session('a', [user('a', 0), uncached(OPUS, 5000, 2000), uncached(OPUS, 3000, 1000)]);
+    subagent(a, 'agent-1', [uncached(SONNET, 2000, 800), uncached(SONNET, 1500, 600)]);
+    subagent(a, 'agent-2', [uncached(HAIKU, 500, 200)]);
+    setRoundPrices();
+    const rows = await builtSessions();
+    assert.deepEqual(Object.keys(rows), [a]);
+    row = rows[a];
+  });
+
+  it('has the tokens of each model', () => {
+    assertSame(row.metrics.tokensByModel,
+      { [OPUS]: priced(8000, 3000), [SONNET]: priced(3500, 1400), [HAIKU]: priced(500, 200) });
+  });
+
+  it('includes subagents in its totals', () => {
+    assert.deepEqual([row.metrics.totalInputTokens, output(row)], [12_000, 4600]);
+  });
+
+  it('lists the models of its subagents too', () => {
+    assert.deepEqual(row.models.toSorted(), [HAIKU, OPUS, SONNET]);
+  });
+
+  it('counts its subagents', () => {
+    assert.equal(row.subagentCount, 2);
+  });
+
+  it('has no count of subagents when there are none', async () => {
+    const alone = session('alone', [user('alone', 0), uncached(OPUS, 1000, 500)]);
+    assert.equal((await builtSessions())[alone].subagentCount, undefined);
+  });
+
+  it('counts subagents by the models they used, not those of the main session', () => {
+    assert.deepEqual(row.metrics.subagentCountByModel, { [SONNET]: 1, [HAIKU]: 1 });
+  });
+
+  it('keeps the tokens of subagents by model, without those of the main session', () => {
+    assertSame(row.metrics.subagentTokensByModel, { [SONNET]: priced(3500, 1400), [HAIKU]: priced(500, 200) });
+  });
+});
+
+describe('the primary model of a session', () => {
+  it('is the one with the most tokens, not the one used first', async () => {
+    const a = session('a', [user('a', 0), uncached(OPUS, 100, 50)]);
+    subagent(a, 'agent-1', [uncached(SONNET, 5000, 3000), uncached(SONNET, 5000, 3000)]);
+    assert.equal((await builtSessions())[a].primaryModel, SONNET);
+  });
+
+  it('is the first one used when there are no token counts', async () => {
+    const a = session('a', [reply(null, 1, { model: OPUS, usage: null }), reply(null, 2, { usage: null })]);
+    assert.equal((await builtSessions())[a].primaryModel, OPUS);
+  });
+
+  it('is unknown in a session without replies', async () => {
+    const a = session('a', [user('a', 0)]);
+    const { primaryModel, models, metrics } = (await builtSessions())[a];
+    assert.deepEqual([primaryModel, models, metrics.totalCost, metrics.messageCount], ['unknown', [], 0, 1]);
+  });
+});
+
+describe('transcripts that hold one session id', () => {
+  /** A transcript whose last entry is at the given minute, or that has no times at all. */
+  const lasting = (id, last, options, file = id) =>
+    session(file, [user(id, last === null ? null : 0), user(id, last)], options);
+  const winners = (rows) => Object.keys(rows).filter((file) => !rows[file].shadowedBy).sort();
+
+  it('leave only the one with the latest activity', async () => {
+    const old = lasting('a', 1, {}, 'old');
+    const latest = lasting('a', 2, {}, 'new');
+    const rows = await builtSessions();
+    assert.deepEqual(rows[old], { shadowedBy: latest });
+    assert.equal(rows[latest].lastTimestamp, minutes(2));
+  });
+
+  it('do not affect sessions with ids of their own', async () => {
+    const files = [lasting('a', 1), lasting('b', 2), lasting('c', 3)];
+    assert.deepEqual(winners(await builtSessions()), files);
+  });
+
+  it('do not affect sessions without an id', async () => {
+    const files = [lasting(null, 1, {}, 'no-id-1'), lasting(null, 1, {}, 'no-id-2'), lasting('a', 1)];
+    assert.deepEqual(winners(await builtSessions()), files.toSorted());
+  });
+
+  it('leave the latest of three, in whatever order they are read', async () => {
+    // Files changed at the same time are read by path
+    lasting('a', 3, {}, 'f1');
+    lasting('a', 1, {}, 'f2');
+    lasting('a', 2, {}, 'f3');
+    lasting('b', 1, {}, 'g1');
+    lasting('b', 2, {}, 'g2');
+    lasting('b', 3, {}, 'g3');
+    const rows = await builtSessions();
+    assert.deepEqual(winners(rows).map((file) => [rows[file].sessionId, rows[file].lastTimestamp]), [['a', minutes(3)], ['b', minutes(3)]]);
+  });
+
+  it('count one without a time as the oldest', async () => {
+    const untimed = lasting('a', null, {}, 'untimed');
+    const timed = lasting('a', 1, {}, 'timed');
+    assert.deepEqual((await builtSessions())[untimed], { shadowedBy: timed });
+  });
+
+  const duplicatesOf = async (localMachine) => duplicateRows(await buildFromScratch({ localMachine }));
+
+  it('are no duplicates when each id is on one machine', async () => {
+    lasting('a', 1, { machine: 'alpha' });
+    lasting('b', 1, { machine: 'beta' });
+    assert.deepEqual(await duplicatesOf(null), []);
+  });
+
+  it('credit the local machine when a copy has all the same times', async () => {
+    const copy = lasting('a', 1, { machine: 'alpha-copy' });
+    const live = lasting('a', 1, { machine: 'zeta-live' });
+    assert.deepEqual((await builtSessions({ localMachine: 'zeta-live' }))[copy], { shadowedBy: live });
+    assert.deepEqual(await duplicatesOf('zeta-live'), [{ machine: 'alpha-copy', shadowedBy: 'zeta-live', sessionCount: 1 }]);
+  });
+
+  it('credit the machine with the newest session when none of them is local', async () => {
+    const copy = lasting('shared', 1, { machine: 'alpha-copy' });
+    const live = lasting('shared', 1, { machine: 'zeta-live' });
+    lasting('later', 9, { machine: 'zeta-live' });
+    assert.deepEqual((await builtSessions({ localMachine: 'some-third-box' }))[copy], { shadowedBy: live });
+  });
+
+  it('go to one machine for every shared session, whichever copy is newer', async () => {
+    for (const [id, onCopy, onLive] of [['a', 5, 4], ['b', 3, 3]]) {
+      lasting(id, onCopy, { machine: 'alpha-copy' });
+      lasting(id, onLive, { machine: 'zeta-live' });
+    }
+    const rows = await builtSessions({ localMachine: 'zeta-live' });
+    assert.deepEqual(winners(rows).map((file) => rows[file].machine), ['zeta-live', 'zeta-live']);
+    assert.deepEqual(await duplicatesOf('zeta-live'), [{ machine: 'alpha-copy', shadowedBy: 'zeta-live', sessionCount: 2 }]);
+  });
+
+  it('go to the same machine in whatever order they were stored', async () => {
+    const alpha = lasting('a', 1, { machine: 'alpha' });
+    const zeta = lasting('a', 1, { machine: 'zeta' });
+    for (const files of [[alpha, zeta], [zeta, alpha]]) {
+      const db = newIndex();
+      for (const file of files) storeFile(db, listTree().find((l) => l.path === file), await readTranscript(file));
+      deriveSessions(db, { all: true });
+      assert.deepEqual(winners(sessionsByPath(db)), [alpha]);
+    }
+  });
+
+  it('are no duplicates when one machine holds them all', async () => {
+    lasting('a', 1, {}, 'first');
+    lasting('a', 2, {}, 'second');
+    assert.deepEqual(await duplicatesOf(LOCAL), []);
   });
 });
 
@@ -671,6 +839,7 @@ describe('deriving only what changed equals a build from scratch', () => {
 
     session('f0', randomLines());
     const db = await buildFromScratch();
+    const counts = [];
     for (let step = 1; step <= 150; step++) {
       for (let change = random(3); change >= 0; change--) {
         const main = randomMain();
@@ -678,7 +847,17 @@ describe('deriving only what changed equals a build from scratch', () => {
         if (random(4)) write(target, randomLines(), 10 * step + random(2));
         else fs.rmSync(target, { force: true });
       }
-      await checkedUpdate(db, { localMachine: random(20) ? LOCAL : null });
+      const rows = Object.values(await checkedUpdate(db, { localMachine: random(20) ? LOCAL : null }));
+      if (step % 10 !== 0) continue;
+      const counted = rows.filter((row) => !row.shadowedBy).map((row) => row.metrics);
+      counts.push([rows.length, ...['totalOutputTokens', 'turnCount', 'toolCallCount', 'messageCount']
+        .map((name) => counted.reduce((sum, metrics) => sum + metrics[name], 0))]);
     }
+    // Every tenth step: transcripts, output tokens, turns, tool calls and messages
+    assert.deepEqual(counts, [
+      [6, 80, 5, 7, 9], [10, 150, 9, 9, 19], [13, 90, 8, 8, 22], [17, 100, 8, 6, 23], [18, 140, 12, 11, 30],
+      [17, 130, 11, 9, 32], [18, 190, 12, 11, 33], [19, 230, 13, 12, 30], [21, 220, 13, 11, 29], [20, 230, 14, 14, 36],
+      [17, 230, 15, 13, 39], [18, 200, 16, 16, 43], [16, 150, 18, 19, 47], [18, 140, 13, 12, 40], [17, 150, 12, 15, 40]
+    ]);
   });
 });

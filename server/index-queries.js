@@ -64,7 +64,7 @@ const TEMP_TABLES = `
   -- Place of each sort_value in textOrder; the same for texts it holds equal
   CREATE TEMP TABLE text_ranks (text TEXT PRIMARY KEY, rank INTEGER NOT NULL) WITHOUT ROWID;
 
-  -- Place of each session, copies that lost left out, in the order scanner.js finds them
+  -- Place of each session, copies that lost left out, in the order findPlaces gives them
   CREATE TEMP TABLE places (session INTEGER PRIMARY KEY, place INTEGER NOT NULL);
 `;
 
