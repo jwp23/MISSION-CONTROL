@@ -419,15 +419,15 @@ describe('the session index file', () => {
   });
 
   it('gives an error rather than empty totals until a first build succeeds', async () => {
-    const dangling = path.join(root, '.claude', 'projects', '-tmp-usage', 'gone.jsonl');
-    fs.symlinkSync(path.join(root, 'nowhere'), dangling);
+    const locked = path.join(root, '.claude', 'projects', '-tmp-locked');
+    fs.mkdirSync(locked, { mode: 0 });
     await start();
     for (const urlPath of ['/api/stats', '/api/sessions', '/api/wip', '/api/beads', '/api/projects']) {
       assert.equal(await statusOf(urlPath), 500, urlPath);
     }
-    assert.match(stderr, /^Failed to scan sessions at start: ENOENT.*gone\.jsonl'\n$/);
+    assert.match(stderr, /^Failed to scan sessions at start: EACCES.*-tmp-locked'\n$/);
 
-    fs.rmSync(dangling);
+    fs.rmdirSync(locked);
     assert.equal(await statusOf('/api/projects'), 200);
     assert.deepEqual(await idsAt(port), ['2026-01-06', '2026-01-05']);
   });

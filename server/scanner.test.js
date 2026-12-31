@@ -219,6 +219,15 @@ describe('listTranscripts', () => {
     assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path), [main]);
   });
 
+  // A transcript deleted while the folder is being listed looks the same
+  it('leaves out links to nothing', () => {
+    const main = writeFile(100, '-work-app', 'a.jsonl');
+    const agent = writeFile(100, '-work-app', 'a', 'subagents', 'agent-1.jsonl');
+    for (const beside of [main, agent]) fs.symlinkSync(path.join(root, 'nowhere'), path.join(path.dirname(beside), 'gone.jsonl'));
+
+    assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path).sort(), [agent, main].sort());
+  });
+
   it('lists only the named project folders of a source that names any', () => {
     const main = writeFile(100, '-work-app', 'a.jsonl');
     writeFile(100, '-work-app-old', 'b.jsonl');

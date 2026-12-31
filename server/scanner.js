@@ -15,14 +15,16 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
   if (!safeDir || !fs.existsSync(safeDir)) return [];
 
   const entries = fs.readdirSync(safeDir);
+  const names = new Set(entries);
   const sessions = [];
 
   for (const entry of entries) {
     if (!entry.endsWith('.jsonl')) continue;
     const filePath = path.join(safeDir, entry);
-    const stat = fs.statSync(filePath);
+    // Nothing there: deleted since the folder was read, or a link to nothing
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
     // Skip tiny files (< 100 bytes)
-    if (stat.size < 100) continue;
+    if (!stat || stat.size < 100) continue;
 
     const sessionId = entry.replace('.jsonl', '');
     sessions.push(
@@ -33,7 +35,8 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
         modified: stat.mtime,
         mtimeMs: stat.mtimeMs
       },
-      ...listSubagentFiles(safeDir, sessionId)
+      // The listing already says which sessions have a folder, without looking on disk for each
+      ...(names.has(sessionId) ? listSubagentFiles(safeDir, sessionId) : [])
     );
   }
 
@@ -52,8 +55,8 @@ function listSubagentFiles(sessionsDir, sessionId) {
   for (const subEntry of fs.readdirSync(subagentsDir)) {
     if (!subEntry.endsWith('.jsonl')) continue;
     const subPath = path.join(subagentsDir, subEntry);
-    const subStat = fs.statSync(subPath);
-    if (subStat.size < 100) continue;
+    const subStat = fs.statSync(subPath, { throwIfNoEntry: false });
+    if (!subStat || subStat.size < 100) continue;
 
     subagents.push({
       id: subEntry.replace('.jsonl', ''),
