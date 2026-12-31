@@ -15,6 +15,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 - **BREAKING:** `/api/sessions/all` and `/api/search` are replaced by `GET /api/sessions`, which sorts, searches, filters and pages on the server. The session table loads 100 rows at a time; search is no longer cut off at 50 results.
 - Bead counts are gathered for four projects at once, with a loading mark until they arrive; a failed export shows `—` with the project's name instead of a short total. Sessions are scanned at server start.
 - WIP counts in the sidebar cover every project.
+- The unused `chokidar` dependency is removed.
 - **BREAKING:** `scanPath` is removed from `config.json`. Projects are discovered from session transcripts, not by scanning a directory; every session under `~/.claude/projects` now counts, including worktrees and sessions outside the old `scanPath`. Totals will rise on upgrade. A leftover `scanPath` key is ignored.
 
 ### Added
@@ -26,6 +27,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Fixed
 
+- A malformed entry in `session-state.json` no longer breaks the session table. It is left out, and the file it came from is kept beside it.
 - LAUNCH on a search result uses that session's own project folder.
 - Marking or clearing WIP no longer erases an edited summary.
 - The server no longer keeps old versions of changed transcripts in memory.

@@ -35,7 +35,7 @@ MISSION-CONTROL is read-only against your Claude Code data. It reads `.jsonl` se
 git clone https://github.com/YOUR_USERNAME/MISSION-CONTROL.git
 cd MISSION-CONTROL
 
-# Install dependencies (just Express and Chokidar)
+# Install dependencies (just Express and smol-toml)
 npm install
 
 # Create your local config
@@ -215,9 +215,9 @@ All endpoints return JSON.
 - **Server:** Node.js 24 LTS (24.15 or later) + Express
 - **Storage:** SQLite, through Node's built-in `node:sqlite`
 - **Frontend:** React 19 (via esm.sh CDN, no build step)
-- **File watching:** Chokidar
+- **agent-downlink config:** smol-toml, a TOML parser
 - **Styling:** Custom CSS with IBM Plex Mono
-- **Dependencies:** 2 production packages (`express`, `chokidar`)
+- **Dependencies:** 2 production packages (`express`, `smol-toml`)
 
 No build tools, no bundlers, no transpilation pipeline. `npm install` and go.
 

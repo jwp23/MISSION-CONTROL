@@ -157,7 +157,8 @@ Only the main thread writes to the database, in short batches. Stored files
 and derived sessions commit so that a crash can leave work to redo but never a
 file marked current whose sessions are out of date. Requests other than
 `/api/projects` answer from the last completed refresh; before the first ever
-build finishes, they wait for it. Small refreshes parse on the main thread.
+build finishes, they wait for it. Small refreshes parse on the main thread,
+except when they hold a file that made a worker die since the server started.
 
 A transcript that fails to parse is logged and skipped, and retried when it
 changes. One that cannot be opened or read is logged, keeps what was known of
