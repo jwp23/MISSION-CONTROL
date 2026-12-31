@@ -95,6 +95,21 @@ describe('dashboard server', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  // Stays ahead of the tests that request /api/projects, which scans too
+  it('has sessions without /api/projects being requested', async () => {
+    const deadline = Date.now() + 5000;
+    let rows = [];
+    while (rows.length < 4 && Date.now() < deadline) {
+      rows = await getJson(port, '/api/sessions/all');
+      if (rows.length < 4) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(rows.map((s) => s.sessionId).sort(), ['2026-01-05', '2026-01-06', '2026-07-01', '2026-08-01']);
+  });
+
+  it('names the local machine in the stats, null without a mirror', async () => {
+    assert.equal((await getJson(port, '/api/stats')).localMachine, null);
+  });
+
   it('accepts connections on 127.0.0.1', async () => {
     assert.equal(await accepts('127.0.0.1', port), true);
   });

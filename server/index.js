@@ -8,6 +8,7 @@ const sessionState = require('./session-state');
 const timerange = require('./timerange');
 const { dailyUsage, usagePoints } = require('./usage-points');
 const beads = require('./beads');
+const { shareRunning } = require('./session-scan');
 const planUsage = require('./plan-usage');
 
 const app = express();
@@ -60,6 +61,9 @@ async function loadAllSessions() {
   return { sessions: await scanner.discoverSessions(list, historyIndexes), localMachine };
 }
 
+// Every full scan goes through here, so only one runs at a time
+const sessionScan = shareRunning(loadAllSessions);
+
 /** Every endpoint scopes through here so source precedence is applied once. */
 function scoped(sessions, query) {
   return scope.scopedSessions(sessions, query, localMachine);
@@ -70,7 +74,7 @@ function scoped(sessions, query) {
 // List all discovered projects with aggregate stats
 app.get('/api/projects', async (req, res) => {
   try {
-    const { sessions } = await loadAllSessions();
+    const { sessions } = await sessionScan.start();
     const inScope = scoped(sessions, { machine: req.query.machine });
     res.json(scope.groupProjects(inScope));
   } catch (err) {
@@ -206,6 +210,7 @@ app.get('/api/stats', async (req, res) => {
     res.json({
       ...aggregate,
       activeSessions,
+      localMachine,
       projectCount: new Set(sessions.map(s => s.projectKey)).size,
       multiplier: config.get().timeSaved.multiplier
     });
@@ -340,8 +345,9 @@ app.get('/api/wip', (req, res) => {
 app.get('/api/beads', async (req, res) => {
   try {
     const range = timerange.parseRange(req.query);
-    const { sessions } = await loadAllSessions();
-    const projects = scope.groupProjects(sessions)
+    // Never scans: the sessions already loaded will do, once any running scan has ended
+    await sessionScan.settled();
+    const projects = scope.groupProjects(scanner.cachedSessions())
       .filter((p) => p.localPath && (!req.query.project || p.key === req.query.project))
       .filter((p) => beads.hasBeads(p.localPath));
     if (projects.length === 0) return res.json({ hasBeads: false, created: 0, closed: 0, machine: localMachine });
@@ -366,4 +372,5 @@ app.listen(port, '127.0.0.1', () => {
   localMachine = machine;
   console.log(`Sources: ${list.map(s => s.machine ?? 'local').join(', ')}`);
   console.log(`Claude data: ${cfg.claudeDir}`);
+  sessionScan.start().catch((err) => console.error(`Failed to scan sessions at start: ${err.message}`));
 });
