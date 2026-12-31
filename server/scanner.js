@@ -4,7 +4,7 @@ const config = require('./config');
 const { resolveWithin } = require('./paths');
 
 // What a path gives that can never lead to a transcript, such as a link to itself
-const DEAD_END_CODES = ['ELOOP', 'ENAMETOOLONG', 'ENOTDIR'];
+const DEAD_END_CODES = new Set(['ELOOP', 'ENAMETOOLONG', 'ENOTDIR']);
 
 /**
  * Look at a path with `read`. A dead end is logged and gives `fallback`. Any
@@ -15,7 +15,7 @@ function skipDeadEnd(filePath, read, fallback) {
   try {
     return read(filePath);
   } catch (err) {
-    if (!DEAD_END_CODES.includes(err.code)) throw err;
+    if (!DEAD_END_CODES.has(err.code)) throw err;
     console.error(`Skipping ${filePath}: ${err.message}`);
     return fallback;
   }

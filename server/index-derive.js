@@ -206,7 +206,8 @@ function findFirstClaims(db, files, claims) {
   const first = new Map();
   for (const { key, file_id: fileId } of shared.iterate()) {
     const claim = claimOfFile.get(fileId);
-    if (claim !== undefined && !(first.get(key) <= claim)) first.set(key, claim);
+    const held = first.get(key);
+    if (claim !== undefined && (held === undefined || claim < held)) first.set(key, claim);
   }
   return first;
 }
