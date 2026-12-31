@@ -1,4 +1,4 @@
-const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -226,6 +226,57 @@ describe('listTranscripts', () => {
     for (const beside of [main, agent]) fs.symlinkSync(path.join(root, 'nowhere'), path.join(path.dirname(beside), 'gone.jsonl'));
 
     assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path).sort(), [agent, main].sort());
+  });
+
+  describe('with entries that cannot be listed', () => {
+    let errors;
+
+    beforeEach(() => { errors = mock.method(console, 'error', () => {}); });
+    afterEach(() => mock.restoreAll());
+
+    const logged = () => errors.mock.calls.map((call) => call.arguments.join(' '));
+
+    it('skips a file in place of a subagents folder, and logs it', () => {
+      const main = writeFile(100, '-work-app', 'a.jsonl');
+      const other = writeFile(100, '-work-app', 'b.jsonl');
+      const file = writeFile(100, '-work-app', 'a', 'subagents');
+
+      assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path), [main, other]);
+      assert.equal(logged().length, 1);
+      assert.ok(logged()[0].startsWith(`Skipping ${file}: ENOTDIR`), logged()[0]);
+    });
+
+    it('skips links that lead to themselves or have an impossible target, and logs each', () => {
+      const main = writeFile(100, '-work-app', 'a.jsonl');
+      const agent = writeFile(100, '-work-app', 'a', 'subagents', 'agent-1.jsonl');
+      const expected = [];
+      for (const beside of [main, agent]) {
+        const [loop, tooLong] = ['loop', 'long'].map((name) => path.join(path.dirname(beside), `${name}.jsonl`));
+        fs.symlinkSync(loop, loop);
+        fs.symlinkSync('x'.repeat(300), tooLong);
+        expected.push(`Skipping ${loop}: ELOOP`, `Skipping ${tooLong}: ENAMETOOLONG`);
+      }
+
+      assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path).sort(), [agent, main].sort());
+      assert.deepEqual(logged().map((line) => line.replace(/(: E[A-Z]+): .*/, '$1')).sort(), expected.sort());
+    });
+
+    it('skips a file in place of the folder of a Cowork session, and logs it', () => {
+      fs.writeFileSync(writeFile(0, 'account', 'org', 'local_aaaaaaaa.json'), JSON.stringify({ sessionId: 'local_aaaaaaaa-rest' }));
+      const file = writeFile(100, 'account', 'org', 'aaaaaaaa', '.claude', 'projects', 'session');
+
+      assert.deepEqual(listed({ kind: 'cowork', machine: 'desk', projectsDir: root }), []);
+      assert.equal(logged().length, 1);
+      assert.ok(logged()[0].startsWith(`Skipping ${file}: ENOTDIR`), logged()[0]);
+    });
+
+    it('fails when a file cannot be examined for another reason, rather than forget it', (t) => {
+      writeFile(100, '-work-app', 'a.jsonl');
+      t.mock.method(fs, 'statSync', () => { throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); });
+
+      assert.throws(() => listed({ machine: null, projectsDir: root }), { code: 'EIO' });
+      assert.deepEqual(logged(), []);
+    });
   });
 
   it('lists only the named project folders of a source that names any', () => {

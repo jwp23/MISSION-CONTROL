@@ -3,6 +3,30 @@ const path = require('node:path');
 const config = require('./config');
 const { resolveWithin } = require('./paths');
 
+// What a path gives that can never lead to a transcript, such as a link to itself
+const DEAD_END_CODES = ['ELOOP', 'ENAMETOOLONG', 'ENOTDIR'];
+
+/**
+ * Look at a path with `read`. A dead end is logged and gives `fallback`. Any
+ * other error is thrown: the transcripts there may exist, and leaving them out
+ * would have the index forget them.
+ */
+function skipDeadEnd(filePath, read, fallback) {
+  try {
+    return read(filePath);
+  } catch (err) {
+    if (!DEAD_END_CODES.includes(err.code)) throw err;
+    console.error(`Skipping ${filePath}: ${err.message}`);
+    return fallback;
+  }
+}
+
+/** The names in a folder. */
+const listFolder = (dir) => skipDeadEnd(dir, (d) => fs.readdirSync(d), []);
+
+/** The metadata of a file, if there is one: it can be deleted once its folder is read, or be a link to nothing. */
+const examine = (filePath) => skipDeadEnd(filePath, (f) => fs.statSync(f, { throwIfNoEntry: false }));
+
 /**
  * List session JSONL files for a project.
  * Discovers both top-level session files and subagent files in
@@ -14,15 +38,14 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
   const safeDir = resolveWithin(projectsDir, sessionsDir);
   if (!safeDir || !fs.existsSync(safeDir)) return [];
 
-  const entries = fs.readdirSync(safeDir);
+  const entries = listFolder(safeDir);
   const names = new Set(entries);
   const sessions = [];
 
   for (const entry of entries) {
     if (!entry.endsWith('.jsonl')) continue;
     const filePath = path.join(safeDir, entry);
-    // Nothing there: deleted since the folder was read, or a link to nothing
-    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    const stat = examine(filePath);
     // Skip tiny files (< 100 bytes)
     if (!stat || stat.size < 100) continue;
 
@@ -52,10 +75,10 @@ function listSubagentFiles(sessionsDir, sessionId) {
   if (!fs.existsSync(subagentsDir)) return [];
 
   const subagents = [];
-  for (const subEntry of fs.readdirSync(subagentsDir)) {
+  for (const subEntry of listFolder(subagentsDir)) {
     if (!subEntry.endsWith('.jsonl')) continue;
     const subPath = path.join(subagentsDir, subEntry);
-    const subStat = fs.statSync(subPath, { throwIfNoEntry: false });
+    const subStat = examine(subPath);
     if (!subStat || subStat.size < 100) continue;
 
     subagents.push({
