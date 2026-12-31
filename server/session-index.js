@@ -29,6 +29,7 @@ const SCHEMA = `
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL UNIQUE,
     parent_path TEXT,            -- main transcript of a subagent file
+    main_path TEXT NOT NULL AS (coalesce(parent_path, path)),
     machine TEXT,
     kind TEXT NOT NULL,          -- kind of source
     encoded_path TEXT,           -- project folder name under the source
@@ -39,7 +40,6 @@ const SCHEMA = `
     session_id TEXT,
     session_name TEXT,
     cwd TEXT,
-    project_key TEXT,
     first_ts INTEGER,
     last_ts INTEGER,
     summary TEXT,
@@ -49,6 +49,7 @@ const SCHEMA = `
     parsed_ok INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX files_session ON files (session_id);
+  CREATE INDEX files_main ON files (main_path);
 
   CREATE TABLE messages (
     file_id INTEGER NOT NULL,
