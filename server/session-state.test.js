@@ -110,6 +110,32 @@ describe('session state', () => {
     });
   }
 
+  for (const [name, entry] of [
+    ['null', null], ['text', 'wip'], ['a list', ['wip']], ['one with a summary that is not text', { status: 'wip', summary: {} }],
+    ['one with a status that is not text', { status: true }]
+  ]) {
+    it(`leaves out an entry that is ${name}, keeping the others and a copy of the file`, () => {
+      const content = JSON.stringify({ sessions: { bad: entry, s1: { status: 'wip', note: 'n', summary: null } } });
+      fs.writeFileSync(statePath, content);
+      const log = mock.method(console, 'warn', () => {});
+      try {
+        sessionState.load(statePath);
+
+        assert.deepEqual(sessionState.getWipSessions(), { s1: { status: 'wip', note: 'n', summary: null } });
+        const [backup] = backups();
+        assert.equal(fs.readFileSync(path.join(dir, backup), 'utf8'), content);
+        // The next start finds nothing to set aside
+        sessionState.load(statePath);
+        assert.deepEqual(Object.keys(sessionState.get().sessions), ['s1']);
+        assert.deepEqual(backups(), [backup]);
+        assert.deepEqual(log.mock.calls.map((c) => c.arguments),
+          [[`session-state: ${statePath} has 1 malformed entry, left out; moved to ${path.join(dir, backup)}`]]);
+      } finally {
+        log.mock.restore();
+      }
+    });
+  }
+
   it('throws on a state file it cannot read, rather than treating it as empty', () => {
     fs.mkdirSync(statePath);
 

@@ -14,21 +14,38 @@ function sessionMap(entries) {
   return Object.assign(Object.create(null), entries);
 }
 
-/** The text parsed as a state, or null when it is not one. */
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isTextOrAbsent = (value) => value === undefined || value === null || typeof value === 'string';
+const isEntry = (entry) => isObject(entry) && isTextOrAbsent(entry.status) && isTextOrAbsent(entry.summary);
+
+/** The text parsed as a state, and how many malformed entries that leaves out; null when it is not a state. */
 function parseState(text) {
+  let parsed;
   try {
-    const parsed = JSON.parse(text);
-    const sessions = parsed?.sessions;
-    if (typeof sessions !== 'object' || !sessions || Array.isArray(sessions)) return null;
-    return { ...parsed, sessions: sessionMap(sessions) };
+    parsed = JSON.parse(text);
   } catch {
     return null;
   }
+  if (!isObject(parsed?.sessions)) return null;
+  const entries = Object.entries(parsed.sessions);
+  const usable = entries.filter(([, entry]) => isEntry(entry));
+  return {
+    state: { ...parsed, sessions: sessionMap(Object.fromEntries(usable)) },
+    malformed: entries.length - usable.length
+  };
+}
+
+/** Move the state file out of the way of later saves, and say why. */
+function setAside(why) {
+  const backupPath = `${loadedPath}.corrupt-${Date.now()}`;
+  fs.renameSync(loadedPath, backupPath);
+  console.warn(`session-state: ${loadedPath} ${why} moved to ${backupPath}`);
 }
 
 /**
  * Read the state file; later saves go to the same path. A corrupt file is moved
- * aside so a save cannot overwrite it. Throws when the file cannot be read.
+ * aside so a save cannot overwrite it, as is one with malformed entries, whose
+ * others are saved again. Throws when the file cannot be read.
  */
 function load(statePath = STATE_PATH) {
   loadedPath = statePath;
@@ -40,12 +57,13 @@ function load(statePath = STATE_PATH) {
     state = { sessions: sessionMap() };
     return state;
   }
-  state = parseState(text);
-  if (!state) {
-    const backupPath = `${loadedPath}.corrupt-${Date.now()}`;
-    fs.renameSync(loadedPath, backupPath);
-    console.warn(`session-state: ${loadedPath} is corrupt, moved to ${backupPath}`);
-    state = { sessions: sessionMap() };
+  const parsed = parseState(text);
+  state = parsed?.state ?? { sessions: sessionMap() };
+  if (!parsed) {
+    setAside('is corrupt,');
+  } else if (parsed.malformed > 0) {
+    setAside(`has ${parsed.malformed} malformed ${parsed.malformed === 1 ? 'entry' : 'entries'}, left out;`);
+    save();
   }
   return state;
 }
