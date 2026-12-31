@@ -4,10 +4,13 @@ const path = require('node:path');
 const STATE_PATH = path.join(__dirname, '..', 'session-state.json');
 
 let state = null;
+let loadedPath = STATE_PATH;
 
-function load() {
+/** Read the state file; later saves go to the same path. */
+function load(statePath = STATE_PATH) {
+  loadedPath = statePath;
   try {
-    state = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+    state = JSON.parse(fs.readFileSync(loadedPath, 'utf8'));
   } catch {
     state = { sessions: {} };
   }
@@ -20,20 +23,22 @@ function get() {
 }
 
 function save() {
-  fs.writeFileSync(STATE_PATH, JSON.stringify(get(), null, 2));
+  fs.writeFileSync(loadedPath, JSON.stringify(get(), null, 2));
   return state;
 }
 
+/** Set or clear a session's status, keeping its edited summary. Returns null when nothing remains. */
 function setStatus(sessionId, status, note) {
   const s = get();
-  if (!status) {
-    delete s.sessions[sessionId];
+  const summary = getSummary(sessionId);
+  const updatedAt = new Date().toISOString();
+  const kept = summary === null ? {} : { summary };
+  if (status) {
+    s.sessions[sessionId] = { ...kept, status, note: note || '', updatedAt };
+  } else if (summary !== null) {
+    s.sessions[sessionId] = { ...kept, updatedAt };
   } else {
-    s.sessions[sessionId] = {
-      status,
-      note: note || '',
-      updatedAt: new Date().toISOString()
-    };
+    delete s.sessions[sessionId];
   }
   save();
   return s.sessions[sessionId] || null;

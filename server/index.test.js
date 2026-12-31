@@ -47,6 +47,13 @@ function writeSession(claudeDir, date, time = '12:00:00') {
   }));
 }
 
+async function putJson(port, urlPath, body) {
+  const response = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  return response.json();
+}
+
 async function statusFor(hostHeader, port, urlPath) {
   const request = http.get({ host: '127.0.0.1', port, path: urlPath, headers: { host: hostHeader } });
   const [response] = await once(request, 'response');
@@ -131,6 +138,21 @@ describe('dashboard server', () => {
     ]]);
     const { days } = await getJson(port, '/api/usage-stats');
     assert.deepEqual(days.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10], ['2026-08-01', 10]]);
+  });
+
+  it('lists a session with its edited summary through every status change', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    const listed = async () => {
+      const row = (await getJson(port, '/api/sessions/all')).find((s) => s.sessionId === '2026-01-05');
+      return [row.summary, row.status, row.statusNote];
+    };
+
+    await putJson(port, '/api/sessions/2026-01-05/summary', { summary: 'Edited' });
+    assert.deepEqual(await listed(), ['Edited', null, null]);
+    await putJson(port, '/api/sessions/2026-01-05/status', { status: 'wip', note: 'n' });
+    assert.deepEqual(await listed(), ['Edited', 'wip', 'n']);
+    await putJson(port, '/api/sessions/2026-01-05/status', { status: null });
+    assert.deepEqual(await listed(), ['Edited', null, null]);
   });
 
   it('dates usage, months and ranges in the time zone the browser sends', async () => {
