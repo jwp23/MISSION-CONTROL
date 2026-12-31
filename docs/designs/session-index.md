@@ -161,7 +161,8 @@ build finishes, they wait for it. Small refreshes parse on the main thread.
 A transcript that fails to parse is logged and skipped, and retried when it
 changes. One that cannot be opened or read is logged, keeps what was known of
 it, and is retried at every refresh. One that is gone by the time it is listed,
-or is a link to nothing, is left out. Subagent files whose main session file is missing are not counted.
+or is a link to nothing, is left out. Subagent files whose main session file is
+missing are not counted.
 
 ### Counting each message once
 
