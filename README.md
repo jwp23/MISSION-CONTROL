@@ -187,6 +187,7 @@ All endpoints return JSON.
 |--------|----------|-------------|
 | `GET` | `/api/projects` | List all discovered projects with aggregate stats |
 | `GET` | `/api/projects/:path/sessions` | Sessions for a specific project |
+| `GET` | `/api/sessions` | One page of sessions, as `{ total, rows }`. Takes the scope parameters plus `q`, `status=wip`, `sort`, `dir`, `offset` and `limit` (default 100, at most 500) |
 | `GET` | `/api/sessions/all` | All sessions across all projects |
 | `GET` | `/api/sessions/:id` | Detailed session metrics |
 | `GET` | `/api/search?q=query` | Search sessions by summary or ID |
@@ -196,7 +197,7 @@ All endpoints return JSON.
 | `GET` | `/api/machines` | Per-machine totals; `[]` when there is a single source |
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |
 | `GET` | `/api/active` | Currently running Claude Code sessions |
-| `GET` | `/api/wip` | Sessions marked as WIP |
+| `GET` | `/api/wip` | Sessions marked as WIP, with each one's `projectKey` and `machine` |
 | `GET` | `/api/config` | Current configuration |
 | `PUT` | `/api/config` | Update configuration |
 | `PUT` | `/api/sessions/:id/status` | Set session status (wip/complete/null) |

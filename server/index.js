@@ -9,6 +9,7 @@ const timerange = require('./timerange');
 const { dailyUsage, usagePoints } = require('./usage-points');
 const beads = require('./beads');
 const { shareRunning } = require('./session-scan');
+const { parsePageQuery, pageRows, PageQueryError } = require('./session-page');
 const planUsage = require('./plan-usage');
 
 const app = express();
@@ -82,7 +83,7 @@ app.get('/api/projects', async (req, res) => {
   }
 });
 
-/** Session row shape shared by /api/sessions/all. */
+/** Session row shape shared by the session lists. */
 function sessionRow(s) {
   const ss = sessionState.getStatus(s.sessionId);
   const summaryOverride = sessionState.getSummary(s.sessionId);
@@ -110,6 +111,57 @@ function sessionRow(s) {
     source: s.source
   };
 }
+
+/** Every history.jsonl text of each session id, across machines. */
+function historyEntries() {
+  const bySession = new Map();
+  for (const index of historyIndexes.values()) {
+    for (const [sessionId, entry] of Object.entries(index)) {
+      if (!bySession.has(sessionId)) bySession.set(sessionId, []);
+      bySession.get(sessionId).push(entry);
+    }
+  }
+  return bySession;
+}
+
+const historyText = (entries) => entries?.map((e) => e.display).join('\n');
+
+/** Rows for sessions that history.jsonl names but no transcript holds. */
+function historyOnlyRows(history, query) {
+  const transcripts = new Set(scanner.cachedSessions().map((s) => s.sessionId));
+  const rows = [];
+  for (const [sessionId, entries] of history) {
+    if (transcripts.has(sessionId)) continue;
+    const [{ display, project, timestamp }] = entries;
+    rows.push({
+      sessionId,
+      summary: sessionState.getSummary(sessionId) ?? display,
+      project,
+      firstTimestamp: timestamp,
+      historyText: historyText(entries)
+    });
+  }
+  return timerange.filterSessions(rows, timerange.parseRange(query));
+}
+
+// One page of sessions, sorted and searched
+app.get('/api/sessions', (req, res) => {
+  try {
+    const page = parsePageQuery(req.query);
+    let rows = scoped(scanner.cachedSessions(), req.query).map(sessionRow);
+    if (page.q) {
+      const history = historyEntries();
+      rows = rows.map((row) => ({ ...row, historyText: historyText(history.get(row.sessionId)) }));
+      // Project, machine and status are unknown for a session without a transcript
+      if (!req.query.project && !req.query.machine && !page.status) {
+        rows = rows.concat(historyOnlyRows(history, req.query));
+      }
+    }
+    res.json(pageRows(rows, page));
+  } catch (err) {
+    res.status(err instanceof PageQueryError ? 400 : 500).json({ error: err.message });
+  }
+});
 
 // All sessions across all projects (lightweight list)
 app.get('/api/sessions/all', async (req, res) => {
@@ -333,10 +385,15 @@ app.put('/api/sessions/:sessionId/summary', (req, res) => {
   }
 });
 
+// WIP marks, each with where its session lives so every project can be counted
 app.get('/api/wip', (req, res) => {
   try {
-    const wip = sessionState.getWipSessions();
-    res.json(wip);
+    const sessions = new Map(scoped(scanner.cachedSessions(), {}).map((s) => [s.sessionId, s]));
+    const wip = Object.entries(sessionState.getWipSessions()).map(([sessionId, entry]) => {
+      const session = sessions.get(sessionId);
+      return [sessionId, { ...entry, projectKey: session?.projectKey ?? null, machine: session?.machine ?? null }];
+    });
+    res.json(Object.fromEntries(wip));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

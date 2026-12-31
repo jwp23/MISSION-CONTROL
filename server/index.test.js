@@ -76,6 +76,10 @@ describe('dashboard server', () => {
 
     for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
     writeSession(path.join(root, '.claude'), '2026-08-01', '02:00:00'); // July 31 in the Americas
+    fs.writeFileSync(path.join(root, '.claude', 'history.jsonl'), [
+      { sessionId: '2026-07-01', display: 'walrus migration', timestamp: Date.parse('2026-07-01T12:00:00Z'), project: '/tmp/usage' },
+      { sessionId: 'history-only', display: 'walrus notes', timestamp: Date.parse('2026-03-01T12:00:00Z'), project: '/tmp/gone' }
+    ].map((entry) => JSON.stringify(entry)).join('\n'));
 
     server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
       env: { ...process.env, HOME: root },
@@ -182,5 +186,72 @@ describe('dashboard server', () => {
     assert.deepEqual((await getJson(port, `/api/sessions/all?${july}`)).map((s) => s.sessionId), ['2026-08-01']);
     assert.equal((await getJson(port, `/api/stats?${july}`)).sessionCount, 1);
     assert.deepEqual((await getJson(port, `/api/usage-stats?${july}`)).days.map((d) => d.date), ['2026-07-31']);
+  });
+
+  const pageOf = async (query) => {
+    const { total, rows } = await getJson(port, `/api/sessions?${query}`);
+    return [total, rows.map((r) => r.sessionId)];
+  };
+
+  it('pages sessions, newest first', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    assert.deepEqual(await pageOf('limit=3'), [4, ['2026-08-01', '2026-07-01', '2026-01-06']]);
+    assert.deepEqual(await pageOf('limit=3&offset=3'), [4, ['2026-01-05']]);
+    assert.deepEqual(await pageOf('dir=asc&limit=1'), [4, ['2026-01-05']]);
+    assert.deepEqual(await pageOf('from=2026-01-01&to=2026-01-31'), [2, ['2026-01-06', '2026-01-05']]);
+  });
+
+  it('answers a bad parameter with 400 and names it', async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/sessions?sort=nope`);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /sort/);
+  });
+
+  it('matches q on the edited summary and on the history text behind it', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/2026-07-01/summary', { summary: 'Retitled narwhal' });
+
+    const { rows } = await getJson(port, '/api/sessions?q=NARWHAL');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.summary]), [['2026-07-01', 'Retitled narwhal']]);
+    assert.deepEqual(await pageOf('q=walrus+migration'), [1, ['2026-07-01']]);
+  });
+
+  it('includes history-only sessions for q, but not under a project, machine or status filter', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    assert.deepEqual(await pageOf('q=walrus'), [2, ['2026-07-01', 'history-only']]);
+    assert.deepEqual((await getJson(port, '/api/sessions?q=walrus+notes')).rows, [{
+      sessionId: 'history-only', summary: 'walrus notes', project: '/tmp/gone',
+      firstTimestamp: Date.parse('2026-03-01T12:00:00Z')
+    }]);
+    assert.deepEqual(await pageOf('q=walrus+notes&from=2026-03-01&to=2026-03-01'), [1, ['history-only']]);
+    assert.deepEqual(await pageOf('q=walrus+notes&from=2026-04-01'), [0, []]);
+    assert.deepEqual(await pageOf('q=walrus&project=(temp)'), [1, ['2026-07-01']]);
+    assert.deepEqual(await pageOf('q=walrus&machine=elsewhere'), [0, []]);
+    assert.deepEqual(await pageOf('q=walrus&status=wip'), [0, []]);
+    assert.equal((await pageOf(''))[0], 4);
+  });
+
+  it('shows and matches the edited summary of a history-only session', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/history-only/summary', { summary: 'Kept ibex' });
+    const { rows } = await getJson(port, '/api/sessions?q=ibex');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.summary]), [['history-only', 'Kept ibex']]);
+    await putJson(port, '/api/sessions/history-only/summary', { summary: 'walrus notes' });
+  });
+
+  it('says where each WIP session lives, null when the session is unknown', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/2026-01-06/status', { status: 'wip', note: 'n' });
+    await putJson(port, '/api/sessions/no-such-session/status', { status: 'wip' });
+
+    const wip = await getJson(port, '/api/wip');
+    const where = (id) => [wip[id].note, wip[id].projectKey, wip[id].machine];
+    assert.deepEqual(where('2026-01-06'), ['n', '(temp)', null]);
+    assert.deepEqual(where('no-such-session'), ['', null, null]);
+    assert.deepEqual(await pageOf('status=wip'), [1, ['2026-01-06']]);
+
+    for (const id of ['2026-01-06', 'no-such-session']) {
+      await putJson(port, `/api/sessions/${id}/status`, { status: null });
+    }
   });
 });
