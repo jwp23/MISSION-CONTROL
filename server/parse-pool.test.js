@@ -88,7 +88,9 @@ describe('parseFiles', () => {
     const calls = await collect(paths, { workers: 2 });
 
     assertEachOnce(calls, paths);
-    assert.match(calls.find(([file]) => file === missing)[1].error, /ENOENT/);
+    const [, result] = calls.find(([file]) => file === missing);
+    assert.match(result.error, /ENOENT/);
+    assert.equal(result.crashed, undefined);
     assertParsed(calls.filter(([file]) => file !== missing));
   });
 
@@ -111,7 +113,9 @@ describe('parseFiles', () => {
       const calls = await collect(files, { workers: 1, workerScript });
 
       assertEachOnce(calls, files);
-      assert.match(calls.find(([file]) => file === doomed)[1].error, expected);
+      const [, result] = calls.find(([file]) => file === doomed);
+      assert.match(result.error, expected);
+      assert.equal(result.crashed, true);
       assertParsed(calls.filter(([file]) => file !== doomed));
     });
   }

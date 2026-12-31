@@ -157,11 +157,10 @@ function sessionProjectKey({ kind, cwd, cowork_folder: folder }) {
  * session cannot decide, since a copied history ties on all of them. A machine
  * without any timestamps is left out.
  */
-function orderMachines(mains, localMachine) {
-  const newest = new Map();
-  for (const { session_id: sessionId, machine, last_ts: lastTs } of mains) {
-    if (sessionId && lastTs > (newest.get(machine) ?? 0)) newest.set(machine, lastTs);
-  }
+function orderMachines(db, localMachine) {
+  const newest = new Map(db.prepare(`SELECT machine, max(last_ts) AS last_ts FROM files
+    WHERE parsed_ok = 1 AND parent_path IS NULL AND session_id <> '' AND last_ts > 0 GROUP BY machine`)
+    .all().map((row) => [row.machine, row.last_ts]));
   return Array.from(newest.keys()).sort((a, b) =>
     (b === localMachine) - (a === localMachine)
     || newest.get(b) - newest.get(a)
@@ -324,17 +323,22 @@ function renameProjects(db, projectNames) {
 }
 
 /**
- * Rebuild the sessions marked in dirty_sessions and those they affect, or every
- * session with `all`, and clear the marks, in one transaction. A new order of
+ * Rebuild the sessions marked in dirty_sessions and those they affect, and clear
+ * the marks, in one transaction. Every session is rebuilt with `all`, or when
+ * `derive_all` is set in meta, which stands for a mark on each. A new order of
  * machines can change any session's winner, so it rebuilds everything too.
+ * Returns whether every session was rebuilt.
  */
 function deriveSessions(db, { localMachine = null, all = false } = {}) {
-  transaction(db, () => {
-    const { files, mains, subagents } = loadTranscripts(db);
-    const machines = orderMachines(mains, localMachine);
-    if (all || getMeta(db, 'machineOrder') !== JSON.stringify(machines)) markEverySession(db);
+  return transaction(db, () => {
+    const machines = orderMachines(db, localMachine);
+    const everything = all || getMeta(db, 'derive_all') === '1'
+      || getMeta(db, 'machineOrder') !== JSON.stringify(machines);
+    if (!everything && !db.prepare('SELECT 1 FROM dirty_sessions LIMIT 1').get()) return false;
+    if (everything) markEverySession(db);
     else widenDirtySessions(db);
 
+    const { files, mains, subagents } = loadTranscripts(db);
     const winners = chooseWinners(mains, machines);
     const claims = orderClaims(mains, winners);
     const firstClaims = findFirstClaims(db, files, claims);
@@ -348,8 +352,9 @@ function deriveSessions(db, { localMachine = null, all = false } = {}) {
       if (dirty.has(main.path)) writeSession(main);
     }
     renameProjects(db, projectNames);
-    db.exec('DELETE FROM dirty_sessions');
+    db.exec("DELETE FROM dirty_sessions; DELETE FROM meta WHERE key = 'derive_all'");
     setMeta(db, 'machineOrder', JSON.stringify(machines));
+    return everything;
   });
 }
 

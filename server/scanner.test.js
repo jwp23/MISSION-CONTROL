@@ -957,3 +957,67 @@ describe('discoverCoworkSessions', () => {
     assert.equal(sessions.length, 0);
   });
 });
+
+describe('listTranscripts', () => {
+  let root;
+
+  /** Write a file of `size` bytes and return its path */
+  function writeFile(size, ...parts) {
+    const file = path.join(root, ...parts);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'x'.repeat(size));
+    return file;
+  }
+
+  const listed = (...sources) => scanner.listTranscripts(sources).sort((a, b) => a.path.localeCompare(b.path));
+
+  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-list-')); });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('describes main and subagent transcripts, with the exact modification time', () => {
+    const main = writeFile(100, '-work-app', 'a.jsonl');
+    const agent = writeFile(200, '-work-app', 'a', 'subagents', 'agent-1.jsonl');
+    fs.utimesSync(main, 1_700_000_000.0003, 1_700_000_000.0003);
+    const common = { machine: 'desk', kind: 'claude', encodedPath: '-work-app', cowork: null };
+
+    assert.deepEqual(listed({ machine: 'desk', projectsDir: root }), [
+      { path: main, parentPath: null, mtimeMs: fs.statSync(main).mtimeMs, size: 100, ...common },
+      { path: agent, parentPath: main, mtimeMs: fs.statSync(agent).mtimeMs, size: 200, ...common }
+    ].sort((a, b) => a.path.localeCompare(b.path)));
+  });
+
+  it('leaves out tiny files, subagents without a main transcript and other files', () => {
+    const main = writeFile(100, '-work-app', 'a.jsonl');
+    writeFile(99, '-work-app', 'a', 'subagents', 'agent-1.jsonl');
+    writeFile(99, '-work-app', 'b.jsonl');
+    writeFile(100, '-work-app', 'b', 'subagents', 'agent-1.jsonl');
+    writeFile(100, '-work-app', 'c', 'subagents', 'agent-1.jsonl');
+    writeFile(100, '-work-app', 'notes.txt');
+    writeFile(100, 'loose.jsonl');
+
+    assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path), [main]);
+  });
+
+  it('gives Cowork transcripts the title and first folder of their metadata', () => {
+    const writeMeta = (id, meta) => {
+      const file = writeFile(0, 'account', 'org', `local_${id}.json`);
+      fs.writeFileSync(file, JSON.stringify({ sessionId: `local_${id}-rest`, ...meta }));
+    };
+    const transcript = (id) => writeFile(100, 'account', 'org', id, '.claude', 'projects', 'session', 'run.jsonl');
+    writeMeta('aaaaaaaa', { title: 'Tidy up', userSelectedFolders: ['/Users/joe/notes', '/Users/joe/more'] });
+    writeMeta('bbbbbbbb', { title: 7, userSelectedFolders: 'none' });
+    const paths = [transcript('aaaaaaaa'), transcript('bbbbbbbb')];
+
+    const transcripts = listed({ kind: 'cowork', machine: 'desk', projectsDir: root });
+
+    assert.deepEqual(transcripts.map(({ mtimeMs, ...rest }) => rest), paths.map((file, i) => ({
+      path: file, parentPath: null, machine: 'desk', kind: 'cowork', encodedPath: null, size: 100,
+      cowork: [{ title: 'Tidy up', folder: '/Users/joe/notes' }, { title: null, folder: null }][i]
+    })));
+  });
+
+  it('lists nothing for a source that is gone', () => {
+    const projectsDir = path.join(root, 'gone');
+    assert.deepEqual(listed({ machine: 'desk', projectsDir }, { kind: 'cowork', machine: 'desk', projectsDir }), []);
+  });
+});

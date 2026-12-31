@@ -1,3 +1,4 @@
+const { once } = require('node:events');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -5,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { Worker } = require('node:worker_threads');
 
 const { openIndex, getMeta, setMeta, transaction, currentCodeFingerprint } = require('./session-index');
 
@@ -141,6 +143,40 @@ describe('session index file', () => {
     holder.close();
     assert.equal(fs.statSync(file).ino, inode);
     assert.deepEqual(paths(openAt().db), ['/a.jsonl']);
+  });
+
+  it('waits for another server that is creating the file', async () => {
+    // While a file is not in WAL mode yet, the busy timeout does not cover the switch to it
+    const other = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      const db = new (require('node:sqlite').DatabaseSync)(workerData);
+      db.exec('BEGIN IMMEDIATE');
+      parentPort.postMessage('locked');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      db.exec('COMMIT');
+      db.close();
+    `, { eval: true, workerData: file });
+    const ended = once(other, 'exit');
+    await once(other, 'message');
+
+    const index = openAt();
+    await ended;
+
+    assert.deepEqual(logged(), []);
+    assert.equal(index.db.location(), file);
+  });
+
+  it('works in memory when the tables of the index are not as expected', () => {
+    const first = openAt();
+    first.db.exec('DROP TABLE files');
+    close(first);
+
+    const index = openAt();
+
+    assert.equal(index.isEmpty, true);
+    assert.equal(index.db.location(), null);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /no such table.*memory/);
   });
 
   it('opens an index that another handle is writing to', () => {

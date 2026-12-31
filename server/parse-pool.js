@@ -66,7 +66,7 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
         running--;
         // A worker that exits still holding a file has died on it
         if (current !== null) {
-          deliver(current, { error: crash?.message ?? `parse worker exited with code ${code}` });
+          deliver(current, { error: crash?.message ?? `parse worker exited with code ${code}`, crashed: true });
           if (queue.length > 0) startWorker();
         }
         if (running > 0) return;
@@ -83,9 +83,10 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
 
 /**
  * Read transcripts, calling onResult(path, { facts } | { error }) once per path
- * as each finishes. Resolves when all are reported and every worker has exited;
- * rejects if onResult throws. workerScript is replaceable so tests can make a
- * worker die.
+ * as each finishes. An error has `crashed: true` when the worker died, which
+ * need not be the file's fault. Resolves when all are reported and every worker
+ * has exited; rejects if onResult throws. workerScript is replaceable so tests
+ * can make a worker die.
  */
 async function parseFiles(paths, onResult, {
   workers = Math.max(1, Math.min(MAX_WORKERS, os.availableParallelism() - 1)),

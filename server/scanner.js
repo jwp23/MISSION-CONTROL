@@ -41,7 +41,8 @@ function listSessionFiles(sessionsDir, projectsDir = path.join(config.get().clau
         id: sessionId,
         filePath,
         size: stat.size,
-        modified: stat.mtime
+        modified: stat.mtime,
+        mtimeMs: stat.mtimeMs
       },
       ...listSubagentFiles(safeDir, sessionId)
     );
@@ -70,6 +71,7 @@ function listSubagentFiles(sessionsDir, sessionId) {
       filePath: subPath,
       size: subStat.size,
       modified: subStat.mtime,
+      mtimeMs: subStat.mtimeMs,
       parentSessionId: sessionId
     });
   }
@@ -292,29 +294,71 @@ async function getProjectSessions(project, historyIndex, visitedKeys = new Set()
 }
 
 /**
+ * The folders of a source that hold main transcripts, as getProjectSessions
+ * takes them. Those of a Cowork source also have the session's metadata.
+ */
+function listProjects(source) {
+  if (source.kind === 'cowork') return listCoworkProjects(source);
+  if (!fs.existsSync(source.projectsDir)) return [];
+  return subdirectories(source.projectsDir).map(sessionsDir => ({
+    machine: source.machine,
+    projectsDir: source.projectsDir,
+    encodedPath: path.basename(sessionsDir),
+    sessionsDir
+  }));
+}
+
+/**
  * Cowork keeps one folder per session under <account>/<org>/: a Claude Code
  * transcript at <id>/.claude/projects/session/ and a sibling local_<id>-….json
  * holding the title and attached folders. <id> is the first eight characters
  * of that file's sessionId after the local_ prefix.
  */
-async function discoverCoworkSessions(source, visitedKeys) {
-  const sessions = [];
+function listCoworkProjects(source) {
+  const projects = [];
   for (const orgDir of coworkOrgDirs(source.projectsDir)) {
     for (const entry of fs.readdirSync(orgDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.startsWith('local_') || !entry.name.endsWith('.json')) continue;
       const meta = readCoworkMeta(path.join(orgDir, entry.name));
       if (!meta) continue;
       const id = meta.sessionId.slice('local_'.length, 'local_'.length + 8);
-      const project = {
+      projects.push({
         machine: source.machine,
         projectsDir: source.projectsDir,
         encodedPath: null,
-        sessionsDir: path.join(orgDir, id, '.claude', 'projects', 'session')
-      };
-      for (const parsed of await getProjectSessions(project, {}, visitedKeys)) {
-        applyCoworkMeta(parsed, meta);
-        sessions.push(parsed);
-      }
+        sessionsDir: path.join(orgDir, id, '.claude', 'projects', 'session'),
+        cowork: coworkDetails(meta)
+      });
+    }
+  }
+  return projects;
+}
+
+/**
+ * Every transcript of the sources, from file metadata alone. Fields are those
+ * the session index stores; parentPath is the main transcript of a subagent's.
+ */
+function listTranscripts(sources) {
+  return sources.flatMap(source => listProjects(source).flatMap(project =>
+    listSessionFiles(project.sessionsDir, project.projectsDir).map(file => ({
+      path: file.filePath,
+      // {project}/{id}/subagents/{agent}.jsonl belongs to {project}/{id}.jsonl
+      parentPath: file.parentSessionId ? `${path.dirname(path.dirname(file.filePath))}.jsonl` : null,
+      machine: source.machine ?? null,
+      kind: source.kind ?? 'claude',
+      encodedPath: project.encodedPath,
+      mtimeMs: file.mtimeMs,
+      size: file.size,
+      cowork: project.cowork ?? null
+    }))));
+}
+
+async function discoverCoworkSessions(source, visitedKeys) {
+  const sessions = [];
+  for (const project of listCoworkProjects(source)) {
+    for (const parsed of await getProjectSessions(project, {}, visitedKeys)) {
+      applyCoworkMeta(parsed, project.cowork);
+      sessions.push(parsed);
     }
   }
   return sessions;
@@ -348,18 +392,26 @@ function readCoworkMeta(filePath) {
 }
 
 /**
+ * The title and first attached folder in Cowork metadata, null where absent.
+ */
+function coworkDetails(meta) {
+  const folder = Array.isArray(meta.userSelectedFolders) ? meta.userSelectedFolders[0] : null;
+  return {
+    title: typeof meta.title === 'string' ? meta.title : null,
+    folder: typeof folder === 'string' ? folder : null
+  };
+}
+
+/**
  * Overlay what the transcript cannot say: Cowork runs in a VM, so the
  * project comes from the attached folder and the name from the title.
  * getProjectSessions returns cached objects, so this runs again on them;
  * plain assignments keep that idempotent.
  */
-function applyCoworkMeta(parsed, meta) {
+function applyCoworkMeta(parsed, { title, folder }) {
   parsed.source = 'cowork';
-  if (!parsed.sessionName && typeof meta.title === 'string' && meta.title.trim()) {
-    parsed.sessionName = meta.title.trim();
-  }
-  const folder = Array.isArray(meta.userSelectedFolders) ? meta.userSelectedFolders[0] : undefined;
-  parsed.cwd = typeof folder === 'string' ? folder : null;
+  if (!parsed.sessionName && title?.trim()) parsed.sessionName = title.trim();
+  parsed.cwd = folder;
   parsed.projectKey = parsed.cwd ? projectKey(parsed.cwd) : COWORK_KEY;
 }
 
@@ -376,16 +428,8 @@ async function discoverSessions(sources, historyIndexes) {
       sessions.push(...await discoverCoworkSessions(source, visitedKeys));
       continue;
     }
-    if (!fs.existsSync(source.projectsDir)) continue;
     const historyIndex = historyIndexes.get(source.machine) || {};
-    for (const entry of fs.readdirSync(source.projectsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const project = {
-        machine: source.machine,
-        projectsDir: source.projectsDir,
-        encodedPath: entry.name,
-        sessionsDir: path.join(source.projectsDir, entry.name)
-      };
+    for (const project of listProjects(source)) {
       sessions.push(...await getProjectSessions(project, historyIndex, visitedKeys));
     }
   }
@@ -568,6 +612,7 @@ module.exports = {
   resolveWithin,
   encodeProjectPath,
   listSessionFiles,
+  listTranscripts,
   getActiveSessions,
   getProjectSessions,
   discoverSessions,

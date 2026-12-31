@@ -13,6 +13,9 @@ const { DatabaseSync } = require('node:sqlite');
 const INDEX_PATH = path.join(__dirname, '..', 'session-index.db');
 const MEMORY = ':memory:';
 const BUSY_TIMEOUT_MS = 5000;
+const WAL_RETRY_LIMIT_MS = 1000;
+const WAL_RETRY_PAUSE_MS = 10;
+const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 
@@ -65,8 +68,7 @@ const SCHEMA = `
     cache_write_1h INTEGER,
     cost REAL,
     PRIMARY KEY (file_id, key)
-  );
-  CREATE INDEX messages_key ON messages (key);
+  );                             -- index-refresh.js adds an index on key after the first build
 
   -- Main transcripts whose session row must be rebuilt
   CREATE TABLE dirty_sessions (path TEXT PRIMARY KEY);
@@ -193,15 +195,37 @@ function prepareSchema(db, codeFingerprint) {
   }
 }
 
+// The low byte of an extended result code is the primary code
+const primaryCode = (err) => err.errcode & 0xff;
+
+/**
+ * Switching a file to WAL mode fails at once if another server holds it, since
+ * the busy timeout does not apply, so waiting for one that is creating the file
+ * is done here.
+ */
+function useWriteAheadLog(db) {
+  const deadline = Date.now() + WAL_RETRY_LIMIT_MS;
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      return;
+    } catch (err) {
+      if (primaryCode(err) !== SQLITE_BUSY || Date.now() >= deadline) throw err;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAL_RETRY_PAUSE_MS);
+  }
+}
+
+/** Open a database as an index. `isEmpty` says it holds no files yet. */
 function connect(indexPath, codeFingerprint) {
   const db = new DatabaseSync(indexPath, { timeout: BUSY_TIMEOUT_MS });
   try {
-    db.exec('PRAGMA journal_mode = WAL');
+    useWriteAheadLog(db);
     if (db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') {
       throw new UnusableIndexError('failed its integrity check');
     }
     prepareSchema(db, codeFingerprint);
-    return db;
+    return { db, isEmpty: db.prepare('SELECT 1 FROM files LIMIT 1').get() === undefined };
   } catch (err) {
     db.close();
     throw err;
@@ -210,8 +234,7 @@ function connect(indexPath, codeFingerprint) {
 
 /** Whether the file itself is at fault. A busy or locked index is not. */
 function isUnusable(err) {
-  // The low byte of an extended result code is the primary code
-  return err instanceof UnusableIndexError || [SQLITE_CORRUPT, SQLITE_NOTADB].includes(err.errcode & 0xff);
+  return err instanceof UnusableIndexError || [SQLITE_CORRUPT, SQLITE_NOTADB].includes(primaryCode(err));
 }
 
 /**
@@ -253,12 +276,8 @@ function openDatabase(indexPath, codeFingerprint) {
 
 /** Open the index, building its tables as needed. `isEmpty` says it holds no files yet. */
 function openIndex({ path: indexPath = INDEX_PATH, codeFingerprint = currentCodeFingerprint() } = {}) {
-  const db = openDatabase(indexPath, codeFingerprint);
-  return {
-    db,
-    isEmpty: db.prepare('SELECT 1 FROM files LIMIT 1').get() === undefined,
-    close: () => db.close()
-  };
+  const { db, isEmpty } = openDatabase(indexPath, codeFingerprint);
+  return { db, isEmpty, close: () => db.close() };
 }
 
 module.exports = { openIndex, getMeta, setMeta, transaction, currentCodeFingerprint };

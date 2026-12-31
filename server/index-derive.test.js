@@ -1,118 +1,30 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 
-const { openIndex, transaction } = require('./session-index');
+const { openIndex, setMeta, transaction } = require('./session-index');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
 const { readTranscript } = require('./parser');
 const scanner = require('./scanner');
+const {
+  SONNET, OPUS, HAIKU, LOCAL, minutes, user, reply, createTree, removeTree, mainPath, subagentPath, write, session,
+  subagent, coworkSession, sourcesOnDisk
+} = require('./transcript-tree');
 
-const SONNET = 'claude-sonnet-5';
-const OPUS = 'claude-opus-5-5';
-const HAIKU = 'claude-haiku-4-5';
-const LOCAL = 'desk';
-
-// Times are given in minutes, for transcript lines and modification times alike
-const minutes = (n) => Date.UTC(2026, 0, 1) + n * 60_000;
-const iso = (n) => (n === null ? undefined : new Date(minutes(n)).toISOString());
-
-let root, indexes;
+let indexes;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-derive-'));
+  createTree();
   indexes = [];
 });
 
 afterEach(() => {
   for (const index of indexes) index.close();
   scanner.sessionCache.clear();
-  fs.rmSync(root, { recursive: true, force: true });
+  removeTree();
 });
 
-// --- Transcript lines ---
-
-function user(sessionId, at, text = `Please look into item ${sessionId} at minute ${at}`) {
-  return { type: 'user', sessionId: sessionId ?? undefined, cwd: '/home/joe/work/app', timestamp: iso(at), message: { content: text } };
-}
-
-function reply(id, at, { output = 100, model = SONNET, tools = 0, usage = {} } = {}) {
-  return {
-    type: 'assistant', timestamp: iso(at), requestId: id ? `req-${id}` : undefined,
-    message: {
-      id: id ?? undefined, model,
-      usage: usage && { input_tokens: 10, output_tokens: output, cache_read_input_tokens: 1000, ...usage },
-      content: Array.from({ length: tools }, (_, i) => ({ type: 'tool_use', id: `${id}-tool-${i}`, name: 'Read' }))
-    }
-  };
-}
-
-// --- Fixture trees ---
-
-const projectsDir = (machine) => path.join(root, machine, 'projects');
-const mainPath = (machine, project, name) => path.join(projectsDir(machine), project, `${name}.jsonl`);
-const subagentPath = (main, name) => path.join(main.replace(/\.jsonl$/, ''), 'subagents', `${name}.jsonl`);
-
-function write(filePath, lines, mtime = 0) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
-  fs.utimesSync(filePath, minutes(mtime) / 1000, minutes(mtime) / 1000);
-  return filePath;
-}
-
-/** Write a main transcript on a machine, by default the local one, and return its path. */
-function session(name, lines, { machine = LOCAL, project = '-work-app', mtime = 0 } = {}) {
-  return write(mainPath(machine, project, name), lines, mtime);
-}
-
-function subagent(main, name, lines, mtime = 0) {
-  return write(subagentPath(main, name), lines, mtime);
-}
-
-function coworkSession(id, meta, lines) {
-  const org = path.join(root, 'cowork', 'account', 'org');
-  const file = write(path.join(org, id, '.claude', 'projects', 'session', `${id}-run.jsonl`), lines);
-  fs.writeFileSync(path.join(org, `local_${id}-meta.json`), JSON.stringify({ sessionId: `local_${id}-rest`, ...meta }));
-  return file;
-}
-
-/** The sources in the order sources.js gives them. */
-function sourcesOnDisk() {
-  const machines = fs.readdirSync(root).filter((name) => name !== 'cowork').sort((a, b) => a.localeCompare(b));
-  const sources = machines.map((machine) => ({ machine, projectsDir: projectsDir(machine) }));
-  const coworkDir = path.join(root, 'cowork');
-  if (fs.existsSync(coworkDir)) sources.push({ kind: 'cowork', machine: LOCAL, projectsDir: coworkDir });
-  return sources;
-}
-
-function listFolder(sessionsDir, source, { encodedPath, cowork }) {
-  return scanner.listSessionFiles(sessionsDir, source.projectsDir).map((file) => ({
-    path: file.filePath,
-    parentPath: file.parentSessionId ? path.join(sessionsDir, `${file.parentSessionId}.jsonl`) : null,
-    machine: source.machine,
-    kind: source.kind ?? 'claude',
-    encodedPath,
-    mtimeMs: fs.statSync(file.filePath).mtimeMs,
-    size: file.size,
-    cowork
-  }));
-}
-
-function listCowork(source) {
-  const org = path.join(source.projectsDir, 'account', 'org');
-  return fs.readdirSync(org).filter((name) => name.endsWith('.json')).flatMap((name) => {
-    const meta = JSON.parse(fs.readFileSync(path.join(org, name), 'utf8'));
-    const sessionsDir = path.join(org, meta.sessionId.slice(6, 14), '.claude', 'projects', 'session');
-    const cowork = { title: meta.title ?? null, folder: meta.userSelectedFolders?.[0] ?? null };
-    return listFolder(sessionsDir, source, { encodedPath: null, cowork });
-  });
-}
-
-const listTree = () => sourcesOnDisk().flatMap((source) => (source.kind === 'cowork'
-  ? listCowork(source)
-  : fs.readdirSync(source.projectsDir).flatMap((encodedPath) =>
-    listFolder(path.join(source.projectsDir, encodedPath), source, { encodedPath, cowork: null }))));
+const listTree = () => scanner.listTranscripts(sourcesOnDisk());
 
 // --- The two ways to sessions ---
 
@@ -699,6 +611,32 @@ describe('deriving only what changed equals a build from scratch', () => {
     const rows = allRows(db);
     assert.equal(rows[unrelated].summary, 'untouched');
     assert.notEqual(rows[b].summary, 'untouched');
+  });
+
+  it('and does nothing when no session is marked and the order of machines is the same', async () => {
+    session('a', [user('a', 0), shared]);
+    const db = await buildFromScratch();
+    const changes = () => db.prepare('SELECT total_changes() AS n').get().n;
+    const before = changes();
+
+    assert.equal(deriveSessions(db, { localMachine: LOCAL }), false);
+
+    assert.equal(changes(), before);
+  });
+
+  it('and says whether it derived every session', async () => {
+    const a = session('a', [user('a', 0), shared]);
+    session('b', [user('b', 0)], { machine: 'laptop' });
+    const db = await buildFromScratch();
+    const derive = (localMachine) => deriveSessions(db, { localMachine });
+
+    markAffected(db, a);
+    assert.equal(derive(LOCAL), false);
+    assert.equal(derive('laptop'), true);
+    assert.equal(derive('laptop'), false);
+    setMeta(db, 'derive_all', '1');
+    assert.equal(derive('laptop'), true);
+    assert.equal(derive('laptop'), false);
   });
 
   it('and keeps sessions, marks and order as they were when it fails', async () => {
