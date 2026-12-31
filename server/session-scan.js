@@ -15,7 +15,7 @@ function shareRunning(run) {
     try {
       await running;
     } catch {
-      // Reported by whoever called start()
+      // start() has given the error to its callers
     }
   }
 

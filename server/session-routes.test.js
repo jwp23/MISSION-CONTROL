@@ -454,7 +454,7 @@ describe('session routes over two machines', () => {
     for (const id of ['history-only', 'nope', '__proto__']) {
       const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${id}`);
       assert.equal(response.status, 404, id);
-      assert.deepStrictEqual(await response.json(), { error: 'Session not found in cache. Load the project first.' });
+      assert.deepStrictEqual(await response.json(), { error: 'Session not found' });
     }
   });
 

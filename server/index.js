@@ -50,8 +50,15 @@ async function readSources() {
   await refreshIndex(index, resolved);
 }
 
-// Every refresh goes through here, so only one runs at a time
-const sessionScan = shareRunning(readSources);
+// Every refresh goes through here, so only one runs at a time and each failure is logged once
+const sessionScan = shareRunning(async () => {
+  try {
+    await readSources();
+  } catch (err) {
+    console.error(`Failed to scan sessions: ${err.message}`);
+    throw err;
+  }
+});
 
 const isBuilt = () => getMeta(index.db, 'built') === '1';
 
@@ -120,7 +127,7 @@ app.get('/api/sessions/:sessionId', async (req, res) => {
     if (detail) {
       res.json(detail);
     } else {
-      res.status(404).json({ error: 'Session not found in cache. Load the project first.' });
+      res.status(404).json({ error: 'Session not found' });
     }
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -276,5 +283,5 @@ app.listen(port, '127.0.0.1', () => {
   localMachine = machine;
   console.log(`Sources: ${list.map(s => s.machine ?? 'local').join(', ')}`);
   console.log(`Claude data: ${cfg.claudeDir}`);
-  sessionScan.start().catch((err) => console.error(`Failed to scan sessions at start: ${err.message}`));
+  sessionScan.start().catch(() => {}); // logged by the scan itself
 });

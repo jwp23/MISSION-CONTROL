@@ -421,15 +421,17 @@ describe('the session index file', () => {
   it('gives an error rather than empty totals until a first build succeeds', async () => {
     const locked = path.join(root, '.claude', 'projects', '-tmp-locked');
     fs.mkdirSync(locked, { mode: 0 });
-    await start();
+    const server = await start();
     for (const urlPath of ['/api/stats', '/api/sessions', '/api/wip', '/api/beads', '/api/projects']) {
       assert.equal(await statusOf(urlPath), 500, urlPath);
     }
-    assert.match(stderr, /^Failed to scan sessions at start: EACCES.*-tmp-locked'\n$/);
 
     fs.rmdirSync(locked);
     assert.equal(await statusOf('/api/projects'), 200);
     assert.deepEqual(await idsAt(port), ['2026-01-06', '2026-01-05']);
+    await stopServer(server);
+    // One line for the scan at start and one for that of /api/projects
+    assert.match(stderr, /^(Failed to scan sessions: EACCES.*-tmp-locked'\n){2}$/);
   });
 
   it('follows the multiplier at once, and prices from the next refresh', async () => {
