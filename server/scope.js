@@ -1,6 +1,7 @@
 const os = require('node:os');
 const scanner = require('./scanner');
 const timerange = require('./timerange');
+const { hasBeads } = require('./beads');
 const { localPath } = require('./project-key');
 
 /**
@@ -29,12 +30,14 @@ function groupBy(sessions, keyOf) {
 function groupProjects(sessions, homeDir = os.homedir()) {
   const rows = [];
   for (const [key, group] of groupBy(sessions, (s) => s.projectKey)) {
+    const dir = localPath(key, homeDir);
     rows.push({
       key,
       name: group[0].projectName,
       sessionCount: group.length,
       aggregate: scanner.aggregateSessions(group),
-      localPath: localPath(key, homeDir)
+      localPath: dir,
+      hasBeads: dir !== null && hasBeads(dir)
     });
   }
   return rows.sort((a, b) => b.sessionCount - a.sessionCount);

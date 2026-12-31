@@ -1,4 +1,4 @@
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -47,6 +47,38 @@ function writeSession(claudeDir, date, time = '12:00:00') {
   }));
 }
 
+/** A scratch copy of the server, so it reads a throwaway config.json and writes nothing into the repo. */
+async function scratchServer() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-server-'));
+  fs.cpSync(path.join(REPO, 'server'), path.join(root, 'server'), { recursive: true });
+  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
+  const port = await freePort();
+  fs.writeFileSync(path.join(root, 'config.json'),
+    JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+  return { root, port };
+}
+
+/** Runs the real entry point of a scratch copy; resolves once it is listening. */
+async function startServer(root, { env = {}, stderr = 'inherit' } = {}) {
+  const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
+    env: { ...process.env, HOME: root, ...env },
+    stdio: ['ignore', 'pipe', stderr]
+  });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', (chunk) => { if (chunk.includes('running at')) resolve(); });
+    server.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
+  });
+  return server;
+}
+
+async function stopServer(server) {
+  // exitCode stays null for a server ended by a signal
+  if (server?.exitCode === null && server.signalCode === null) {
+    server.kill();
+    await once(server, 'close');
+  }
+}
+
 async function putJson(port, urlPath, body) {
   const response = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -64,15 +96,8 @@ async function statusFor(hostHeader, port, urlPath) {
 describe('dashboard server', () => {
   let root, server, port;
 
-  // Runs the real entry point from a scratch copy, so it reads a throwaway
-  // config.json and writes nothing into the repo.
   before(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-server-'));
-    fs.cpSync(path.join(REPO, 'server'), path.join(root, 'server'), { recursive: true });
-    fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
-    port = await freePort();
-    fs.writeFileSync(path.join(root, 'config.json'),
-      JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+    ({ root, port } = await scratchServer());
 
     for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
     writeSession(path.join(root, '.claude'), '2026-08-01', '02:00:00'); // July 31 in the Americas
@@ -81,21 +106,11 @@ describe('dashboard server', () => {
       { sessionId: 'history-only', display: 'walrus notes', timestamp: Date.parse('2026-03-01T12:00:00Z'), project: '/tmp/gone' }
     ].map((entry) => JSON.stringify(entry)).join('\n'));
 
-    server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
-      env: { ...process.env, HOME: root },
-      stdio: ['ignore', 'pipe', 'inherit']
-    });
-    await new Promise((resolve, reject) => {
-      server.stdout.on('data', (chunk) => { if (chunk.includes('running at')) resolve(); });
-      server.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
-    });
+    server = await startServer(root);
   });
 
   after(async () => {
-    if (server?.exitCode === null) {
-      server.kill();
-      await once(server, 'exit');
-    }
+    await stopServer(server);
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -253,5 +268,56 @@ describe('dashboard server', () => {
     for (const id of ['2026-01-06', 'no-such-session']) {
       await putJson(port, `/api/sessions/${id}/status`, { status: null });
     }
+  });
+});
+
+describe('bead counts', () => {
+  let root, server, port, stderr;
+
+  /** A server with one project at work/demo, whose `bd` is the given shell script. */
+  async function startWithBd(script) {
+    ({ root, port } = await scratchServer());
+    const dir = path.join(root, '.claude', 'projects', '-home-tester-work-demo');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'demo.jsonl'), JSON.stringify({
+      type: 'user', sessionId: 'demo', cwd: '/home/tester/work/demo', timestamp: '2026-04-01T12:00:00Z',
+      message: { role: 'user', content: 'count the beads' }
+    }));
+    fs.mkdirSync(path.join(root, 'work', 'demo', '.beads'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'bin'));
+    fs.writeFileSync(path.join(root, 'bin', 'bd'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+
+    server = await startServer(root, {
+      env: { PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` },
+      stderr: 'pipe'
+    });
+    stderr = '';
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  }
+
+  afterEach(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('counts the beads of a project and marks it in the project list', async () => {
+    await startWithBd(`echo '{"created_at":"2026-04-01T00:00:00Z","closed_at":"2026-04-02T00:00:00Z"}'
+echo '{"created_at":"2026-04-03T00:00:00Z"}'`);
+
+    assert.deepEqual(await getJson(port, '/api/beads'),
+      { hasBeads: true, created: 2, closed: 1, machine: null, failed: [] });
+    const [project] = await getJson(port, '/api/projects');
+    assert.equal(project.hasBeads, true);
+    await stopServer(server);
+    assert.equal(stderr, '');
+  });
+
+  it('names a project whose export failed', async () => {
+    await startWithBd('exit 1');
+
+    assert.deepEqual(await getJson(port, '/api/beads'),
+      { hasBeads: true, created: 0, closed: 0, machine: null, failed: ['demo'] });
+    await stopServer(server);
+    assert.match(stderr, /^\[beads\] bd export failed for .*work\/demo: Command failed/);
   });
 });

@@ -405,15 +405,11 @@ app.get('/api/beads', async (req, res) => {
     // Never scans: the sessions already loaded will do, once any running scan has ended
     await sessionScan.settled();
     const projects = scope.groupProjects(scanner.cachedSessions())
-      .filter((p) => p.localPath && (!req.query.project || p.key === req.query.project))
-      .filter((p) => beads.hasBeads(p.localPath));
-    if (projects.length === 0) return res.json({ hasBeads: false, created: 0, closed: 0, machine: localMachine });
-    let created = 0, closed = 0;
-    for (const p of projects) {
-      const counts = beads.countBeads(await beads.getBeadRecords(p.localPath), range);
-      created += counts.created; closed += counts.closed;
-    }
-    res.json({ hasBeads: true, created, closed, machine: localMachine });
+      .filter((p) => p.hasBeads && (!req.query.project || p.key === req.query.project));
+    const results = await Promise.all(projects.map(async (p) => ({ name: p.name, ...await beads.getBeadRecords(p.localPath) })));
+    const { created, closed } = beads.countBeads(results.flatMap((e) => e.records), range);
+    const failed = results.filter((e) => !e.ok).map((e) => e.name);
+    res.json({ hasBeads: projects.length > 0, created, closed, machine: localMachine, failed });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
