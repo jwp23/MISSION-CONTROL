@@ -318,7 +318,8 @@ function wipSessions(db, overrides) {
 /**
  * Fill `places`, which decides between projects of equal size and the order
  * models are listed in. A folder's newest transcript comes first, a winner has
- * the place of its first copy, and sessions without an id come last.
+ * the place of its first copy, and sessions without an id come last. Otherwise
+ * this is byScanOrder in index-derive.js, in SQL; change both together.
  */
 function findPlaces(db) {
   // Without its file name, a path is as good as the folder of a Cowork session, which has no encoded_path
