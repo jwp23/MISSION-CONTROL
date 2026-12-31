@@ -4,6 +4,7 @@ import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
+import { createSessionList, wipCountsByProject } from "./session-list.mjs";
 
 // --- Utility Functions ---
 
@@ -714,7 +715,7 @@ function StatusDot({ sessionId, status, onChange }) {
       body: JSON.stringify({ status: next })
     })
       .then(r => r.json())
-      .then(() => onChange(sessionId, next))
+      .then(() => onChange(next))
       .catch(console.error);
   };
 
@@ -785,7 +786,7 @@ const COLUMNS = [
   {
     key: 'status', label: '', className: 'col-status', prio: 1, sortField: null,
     render: (s, ctx) => (
-      s.sessionId && <StatusDot sessionId={s.sessionId} status={s.status} onChange={ctx.onStatusChange} />
+      s.sessionId && <StatusDot sessionId={s.sessionId} status={s.status} onChange={(status) => ctx.onStatusChange(s, status)} />
     )
   },
   {
@@ -897,19 +898,32 @@ const COLUMNS = [
   }
 ];
 
-function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, onSummaryEdit, showProject, showMachine, onSelectProject, localMachine, localPathFor }) {
+// Placed after the last row; calls onNear once that is about to scroll into view.
+function ListEnd({ onNear }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting) onNear(); },
+      { root: ref.current.closest('.session-table-container'), rootMargin: '0px 0px 600px 0px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="session-list-end" ref={ref}></div>;
+}
+
+function LoadError({ message, onRetry }) {
+  return (
+    <div className="session-load-error" role="alert">
+      <span>{message}</span>
+      <button type="button" onClick={onRetry}>Retry</button>
+    </div>
+  );
+}
+
+function SessionTable({ list, sortField, sortDir, onSort, onStatusChange, onSummaryEdit, showProject, showMachine, onSelectProject, localMachine, localPathFor }) {
   const [restoring, setRestoring] = useState(null);
   const [restoreMsg, setRestoreMsg] = useState(null);
   const [copied, setCopied] = useState(null);
-
-  const sorted = [...sessions].sort((a, b) => {
-    let aVal = a[sortField];
-    let bVal = b[sortField];
-    if (typeof aVal === 'string' && typeof bVal === 'string') {
-      return sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-    }
-    return sortDir === 'asc' ? (aVal || 0) - (bVal || 0) : (bVal || 0) - (aVal || 0);
-  });
 
   const handleSort = (field) => {
     if (sortField === field) {
@@ -964,6 +978,15 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
     localMachine, localPathFor
   };
 
+  let end = null;
+  if (list.loading) {
+    end = <div className="session-list-loading"><span className="loading-pulse">Loading more sessions...</span></div>;
+  } else if (list.error) {
+    end = <LoadError message="More sessions could not be loaded" onRetry={list.loadMore} />;
+  } else if (list.rows.length < list.total) {
+    end = <ListEnd onNear={list.loadMore} />;
+  }
+
   return (
     <div className="session-table-container">
       <table className="session-table">
@@ -981,7 +1004,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
           </tr>
         </thead>
         <tbody>
-          {sorted.map((s, i) => (
+          {list.rows.map((s, i) => (
             <tr key={`${s.sessionId}-${i}`}>
               {columns.map(c => (
                 <td key={c.key} className={`${c.className} prio-${c.prio}`} title={c.title ? c.title(s) : undefined}>
@@ -992,6 +1015,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
           ))}
         </tbody>
       </table>
+      {end}
     </div>
   );
 }
@@ -1135,14 +1159,61 @@ function rangeQuery(timeRange, sep) {
   return sep + parts.join('&');
 }
 
-function SessionsPane({ loading, sessions, tableProps }) {
+async function fetchSessionPage(query, offset) {
+  const response = await fetch(`/api/sessions?${query}&offset=${offset}`);
+  const page = await response.json();
+  if (!response.ok) throw new Error(page.error);
+  return page;
+}
+
+// The rows for `query`, starting again from the first page whenever it changes.
+// Layout effects, so rows of the previous query are never painted under the new one.
+function useSessionList(query) {
+  const [state, setState] = useState({ rows: [], total: null, loading: true, error: null });
+  const list = useRef(null);
+  useLayoutEffect(() => {
+    list.current = createSessionList({ fetchPage: fetchSessionPage, onChange: setState });
+    return () => list.current.close();
+  }, []);
+  useLayoutEffect(() => { list.current.show(query); }, [query]);
+  useEffect(() => { if (state.error) console.error('Failed to load sessions:', state.error); }, [state.error]);
+  return {
+    ...state,
+    loadMore: () => list.current.loadMore(),
+    update: (sessionId, changes) => list.current.update(sessionId, changes),
+  };
+}
+
+// Mounted only while the table is shown, so a folded table requests and holds no rows.
+function SessionsPane({ query, onStatusChange, tableProps }) {
+  const list = useSessionList(query);
+
+  const handleStatusChange = (session, status) => {
+    list.update(session.sessionId, { status });
+    onStatusChange(session, status);
+  };
+
+  const handleSummaryEdit = (sessionId, summary) => {
+    fetch(`/api/sessions/${sessionId}/summary`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary })
+    })
+      .then(r => r.json())
+      .then(() => list.update(sessionId, { summary }))
+      .catch(console.error);
+  };
+
   let table;
-  if (loading) {
+  if (list.rows.length > 0) {
+    table = <SessionTable list={list} {...tableProps}
+      onStatusChange={handleStatusChange} onSummaryEdit={handleSummaryEdit} />;
+  } else if (list.loading) {
     table = <div className="loading"><span className="loading-pulse">Loading sessions...</span></div>;
-  } else if (sessions.length === 0) {
-    table = <div className="empty-state">No sessions found</div>;
+  } else if (list.error) {
+    table = <LoadError message="Sessions could not be loaded" onRetry={list.loadMore} />;
   } else {
-    table = <SessionTable sessions={sessions} {...tableProps} />;
+    table = <div className="empty-state">No sessions found</div>;
   }
   return <div className="sessions-pane">{table}</div>;
 }
@@ -1167,15 +1238,13 @@ function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableS
 function App() {
   const [projects, setProjects] = useState([]);
   const [selectedProject, setSelectedProject] = useState(null);
-  const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState({});
   const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadingSessions, setLoadingSessions] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState(null);
+  const [searchText, setSearchText] = useState(''); // searchQuery, once typing pauses
   const [sortField, setSortField] = useState('firstTimestamp');
   const [sortDir, setSortDir] = useState('desc');
   const [wipFilter, setWipFilter] = useState(false);
@@ -1261,11 +1330,10 @@ function App() {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  // Load stats + sessions + chart data when project or time range changes
+  // Load stats + chart data when project or time range changes
   useEffect(() => {
     if (!selectedProject) return;
     let cancelled = false;
-    setLoadingSessions(true);
 
     const load = (url, setter, onError) => {
       fetch(url)
@@ -1291,12 +1359,6 @@ function App() {
     // (currentProject.aggregate is computed once at scan time and ignores the time window)
     setProjectStats(null);
     if (selectedProject !== '__all__') loadStats(`/api/stats${scopeQS('?')}`, setProjectStats, setProjectSpend);
-    load(`/api/sessions/all${scopeQS('?')}`, data => { setSessions(data); setLoadingSessions(false); },
-      err => {
-        if (cancelled) return;
-        console.error('Failed to load sessions:', err);
-        setLoadingSessions(false);
-      });
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
@@ -1307,9 +1369,9 @@ function App() {
     return () => { cancelled = true; };
   }, [selectedProject, selectedMachine, timeRange.from, timeRange.to]);
 
-  // Local-machine spend: separate effect so its dependency on globalBeads
-  // (resolved after the main effect's /api/beads fetch) doesn't re-run the
-  // fetches above on every mount.
+  // Local-machine spend: separate effect so its dependency on localMachine
+  // (known once the main effect's /api/stats fetch resolves) doesn't re-run
+  // the fetches above.
   useEffect(() => {
     let cancelled = false;
     const load = (url, setCost) => {
@@ -1331,55 +1393,36 @@ function App() {
     return () => { cancelled = true; };
   }, [localMachine, selectedProject, timeRange.from, timeRange.to]);
 
-  // Search
+  // Search once typing pauses; clearing the box takes effect at once
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults(null);
+    const text = searchQuery.trim();
+    if (!text) {
+      setSearchText('');
       return;
     }
-    const timeout = setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(searchQuery)}${scopeQS('&', { project: false })}`)
-        .then(r => r.json())
-        .then(setSearchResults)
-        .catch(console.error);
-    }, 300);
+    const timeout = setTimeout(() => setSearchText(text), 300);
     return () => clearTimeout(timeout);
-  }, [searchQuery, selectedMachine, timeRange.from, timeRange.to]);
+  }, [searchQuery]);
+
+  // The rows the session table asks for. A search covers every project.
+  const sessionsQuery = [
+    scopeQS('', { project: !searchText }),
+    searchText && `q=${encodeURIComponent(searchText)}`,
+    wipFilter && 'status=wip',
+    `sort=${sortField}`,
+    `dir=${sortDir}`,
+  ].filter(Boolean).join('&');
 
   const handleSort = useCallback((field, dir) => {
     setSortField(field);
     setSortDir(dir);
   }, []);
 
-  const handleSummaryEdit = useCallback((sessionId, newSummary) => {
-    fetch(`/api/sessions/${sessionId}/summary`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summary: newSummary })
-    })
-      .then(r => r.json())
-      .then(() => {
-        const updater = prev => prev.map(s =>
-          s.sessionId === sessionId ? { ...s, summary: newSummary } : s
-        );
-        setSessions(updater);
-        setSearchResults(prev => prev ? updater(prev) : prev);
-      })
-      .catch(console.error);
-  }, []);
-
-  const handleStatusChange = useCallback((sessionId, newStatus) => {
-    // Update local session state (both sessions and search results)
-    const updater = prev => prev.map(s =>
-      s.sessionId === sessionId ? { ...s, status: newStatus } : s
-    );
-    setSessions(updater);
-    setSearchResults(prev => prev ? updater(prev) : prev);
-    // Update WIP sessions cache
+  const handleStatusChange = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
     setWipSessions(prev => {
       const next = { ...prev };
-      if (newStatus === 'wip') {
-        next[sessionId] = { status: 'wip', updatedAt: new Date().toISOString() };
+      if (status === 'wip') {
+        next[sessionId] = { status, updatedAt: new Date().toISOString(), projectKey, machine };
       } else {
         delete next[sessionId];
       }
@@ -1387,29 +1430,10 @@ function App() {
     });
   }, []);
 
-  // Count WIP sessions per project from loaded sessions
-  const wipCounts = {};
-  for (const p of projects) {
-    wipCounts[p.key] = 0;
-  }
-  // Count from current project's sessions
-  if (selectedProject) {
-    wipCounts[selectedProject] = sessions.filter(s => s.status === 'wip').length;
-  }
-  // Also count from global WIP data for other projects — requires session->project mapping
-  // For now, the current project count comes from sessions data
-
+  const wipCounts = wipCountsByProject(wipSessions, selectedMachine);
   const totalWipCount = Object.keys(wipSessions).length;
 
   const currentProject = projects.find(p => p.key === selectedProject);
-
-  // Apply WIP filter
-  let displaySessions;
-  if (wipFilter) {
-    displaySessions = (searchResults || sessions).filter(s => s.status === 'wip');
-  } else {
-    displaySessions = searchResults || sessions;
-  }
 
   if (loading) {
     return (
@@ -1426,7 +1450,6 @@ function App() {
 
   const tableProps = {
     sortField, sortDir, onSort: handleSort,
-    onStatusChange: handleStatusChange, onSummaryEdit: handleSummaryEdit,
     localMachine, showMachine: machines.length > 0,
     // Search results span projects, so the folder comes from the row, not the selected project
     localPathFor: (s) => localPaths[s.projectKey],
@@ -1438,7 +1461,7 @@ function App() {
       <>
         <ContentHeader title="All Projects" sessionCount={stats.sessionCount}
           totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
-        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
           tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
         <Rollup aggregate={stats} machines={machines}
           bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
@@ -1454,7 +1477,7 @@ function App() {
         <ContentHeader title={currentProject.name}
           sessionCount={projectStats ? projectStats.sessionCount : currentProject.sessionCount}
           totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
-        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
           tableProps={tableProps} />}
         <Rollup aggregate={agg} machines={machines}
           bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
@@ -1470,7 +1493,7 @@ function App() {
       <TopBar stats={stats} searchQuery={searchQuery} onSearch={(q) => applyFilters(q, wipFilter)}
         wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipCount={totalWipCount}
         timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} bead={topBead}
-        machines={machines} selectedMachine={selectedMachine} onSelectMachine={(m) => { setSearchResults(null); setSelectedMachine(m); }}
+        machines={machines} selectedMachine={selectedMachine} onSelectMachine={setSelectedMachine}
         planUsage={planUsage} />
       <MirrorWarning duplicates={duplicates} />
       <div className="main-layout">

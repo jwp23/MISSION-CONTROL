@@ -188,9 +188,7 @@ All endpoints return JSON.
 | `GET` | `/api/projects` | List all discovered projects with aggregate stats |
 | `GET` | `/api/projects/:path/sessions` | Sessions for a specific project |
 | `GET` | `/api/sessions` | One page of sessions, as `{ total, rows }`. Takes the scope parameters plus `q`, `status=wip`, `sort`, `dir`, `offset` and `limit` (default 100, at most 500) |
-| `GET` | `/api/sessions/all` | All sessions across all projects |
 | `GET` | `/api/sessions/:id` | Detailed session metrics |
-| `GET` | `/api/search?q=query` | Search sessions by summary or ID |
 | `GET` | `/api/stats` | Global aggregate statistics |
 | `GET` | `/api/usage-stats` | Token/cost breakdown per day, week or month, depending on the length of the window, plus the daily breakdown (filterable by project) |
 | `GET` | `/api/monthly-stats` | Monthly token/cost breakdown (filterable by project) |

@@ -1,6 +1,6 @@
 const { describe, it, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -134,12 +134,7 @@ describe('dashboard server', () => {
 
   // Stays ahead of the tests that request /api/projects, which scans too
   it('has sessions without /api/projects being requested', async () => {
-    const deadline = Date.now() + 5000;
-    let rows = [];
-    while (rows.length < 4 && Date.now() < deadline) {
-      rows = await getJson(port, '/api/sessions/all');
-      if (rows.length < 4) await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const { rows } = await getJson(port, '/api/sessions');
     assert.deepEqual(rows.map((s) => s.sessionId).sort(), ['2026-01-05', '2026-01-06', '2026-07-01', '2026-08-01']);
   });
 
@@ -195,7 +190,7 @@ describe('dashboard server', () => {
   it('lists a session with its edited summary through every status change', async () => {
     await getJson(port, '/api/projects'); // reads the sessions
     const listed = async () => {
-      const row = (await getJson(port, '/api/sessions/all')).find((s) => s.sessionId === '2026-01-05');
+      const row = (await getJson(port, '/api/sessions')).rows.find((s) => s.sessionId === '2026-01-05');
       return [row.summary, row.status, row.statusNote];
     };
 
@@ -216,7 +211,7 @@ describe('dashboard server', () => {
     const months = await getJson(port, `/api/monthly-stats?${tz}`);
     assert.deepEqual(months.map((m) => [m.month, m.sessions]), [['2026-01', 2], ['2026-07', 2]]);
     const july = `from=2026-07-31&to=2026-07-31&${tz}`;
-    assert.deepEqual((await getJson(port, `/api/sessions/all?${july}`)).map((s) => s.sessionId), ['2026-08-01']);
+    assert.deepEqual((await getJson(port, `/api/sessions?${july}`)).rows.map((s) => s.sessionId), ['2026-08-01']);
     assert.equal((await getJson(port, `/api/stats?${july}`)).sessionCount, 1);
     assert.deepEqual((await getJson(port, `/api/usage-stats?${july}`)).days.map((d) => d.date), ['2026-07-31']);
   });
@@ -232,6 +227,12 @@ describe('dashboard server', () => {
     assert.deepEqual(await pageOf('limit=3&offset=3'), [4, ['2026-01-05']]);
     assert.deepEqual(await pageOf('dir=asc&limit=1'), [4, ['2026-01-05']]);
     assert.deepEqual(await pageOf('from=2026-01-01&to=2026-01-31'), [2, ['2026-01-06', '2026-01-05']]);
+  });
+
+  it('no longer serves the unpaged session lists', async () => {
+    for (const urlPath of ['/api/sessions/all', '/api/search?q=walrus']) {
+      assert.equal(await statusFor(`127.0.0.1:${port}`, port, urlPath), 404, urlPath);
+    }
   });
 
   it('answers a bad parameter with 400 and names it', async () => {
@@ -286,6 +287,42 @@ describe('dashboard server', () => {
     for (const id of ['2026-01-06', 'no-such-session']) {
       await putJson(port, `/api/sessions/${id}/status`, { status: null });
     }
+  });
+});
+
+describe('during the scan at server start', () => {
+  let root, server, port, historyPath;
+
+  // The scan reads history.jsonl first, and a pipe keeps it waiting until something is written
+  before(async () => {
+    ({ root, port } = await scratchServer());
+    writeSession(path.join(root, '.claude'), '2026-01-05');
+    fs.writeFileSync(path.join(root, 'session-state.json'),
+      JSON.stringify({ sessions: { '2026-01-05': { status: 'wip', note: '' } } }));
+    historyPath = path.join(root, '.claude', 'history.jsonl');
+    execFileSync('mkfifo', [historyPath]);
+    server = await startServer(root);
+  });
+
+  after(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('answers for sessions and WIP marks once the scan has ended', async () => {
+    let answered = 0;
+    const answers = Promise.all(['/api/sessions', '/api/wip'].map(async (urlPath) => {
+      const answer = await getJson(port, urlPath);
+      answered++;
+      return answer;
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(answered, 0, 'answered during the scan');
+
+    fs.writeFileSync(historyPath, '\n', { flag: 'r+' }); // r+ does not wait for a reader
+    const [page, wip] = await answers;
+    assert.deepEqual([page.total, page.rows.map((r) => r.sessionId)], [1, ['2026-01-05']]);
+    assert.equal(wip['2026-01-05'].projectKey, '(temp)');
   });
 });
 

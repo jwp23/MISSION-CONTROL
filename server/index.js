@@ -83,7 +83,7 @@ app.get('/api/projects', async (req, res) => {
   }
 });
 
-/** Session row shape shared by the session lists. */
+/** A session as the session table shows it. */
 function sessionRow(s) {
   const ss = sessionState.getStatus(s.sessionId);
   const summaryOverride = sessionState.getSummary(s.sessionId);
@@ -112,7 +112,7 @@ function sessionRow(s) {
   };
 }
 
-/** Every history.jsonl text of each session id, across machines. */
+/** The history.jsonl entries of each session id: the first one on each machine that has any. */
 function historyEntries() {
   const bySession = new Map();
   for (const index of historyIndexes.values()) {
@@ -145,9 +145,10 @@ function historyOnlyRows(history, query) {
 }
 
 // One page of sessions, sorted and searched
-app.get('/api/sessions', (req, res) => {
+app.get('/api/sessions', async (req, res) => {
   try {
     const page = parsePageQuery(req.query);
+    await sessionScan.settled(); // a running scan has loaded only some of the sessions
     let rows = scoped(scanner.cachedSessions(), req.query).map(sessionRow);
     if (page.q) {
       const history = historyEntries();
@@ -160,16 +161,6 @@ app.get('/api/sessions', (req, res) => {
     res.json(pageRows(rows, page));
   } catch (err) {
     res.status(err instanceof PageQueryError ? 400 : 500).json({ error: err.message });
-  }
-});
-
-// All sessions across all projects (lightweight list)
-app.get('/api/sessions/all', async (req, res) => {
-  try {
-    const inScope = scoped(scanner.cachedSessions(), req.query);
-    res.json(inScope.map(sessionRow).sort((a, b) => (b.firstTimestamp || 0) - (a.firstTimestamp || 0)));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
 });
 
@@ -206,47 +197,6 @@ app.get('/api/sessions/:sessionId', async (req, res) => {
     } else {
       res.status(404).json({ error: 'Session not found in cache. Load the project first.' });
     }
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Search session descriptions
-app.get('/api/search', async (req, res) => {
-  try {
-    const query = (req.query.q || '').toLowerCase().trim();
-    if (!query) return res.json([]);
-
-    const inScope = scoped(scanner.cachedSessions(), req.query);
-    const results = [];
-    for (const session of inScope) {
-      if (session.summary?.toLowerCase().includes(query) ||
-          session.sessionId?.toLowerCase().includes(query) ||
-          session.sessionName?.toLowerCase().includes(query)) {
-        results.push(sessionRow(session));
-      }
-    }
-
-    // Also search history index
-    for (const index of historyIndexes.values()) {
-      for (const [sid, entry] of Object.entries(index)) {
-        if (entry.display.toLowerCase().includes(query) || sid.toLowerCase().includes(query)) {
-          // Avoid duplicates
-          if (!results.some(r => r.sessionId === sid)) {
-            results.push({
-              sessionId: sid,
-              summary: entry.display,
-              project: entry.project,
-              firstTimestamp: entry.timestamp
-            });
-          }
-        }
-      }
-    }
-
-    const range = timerange.parseRange(req.query);
-    const filtered = timerange.filterSessions(results, range);
-    res.json(filtered.slice(0, 50)); // Limit results
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -386,8 +336,9 @@ app.put('/api/sessions/:sessionId/summary', (req, res) => {
 });
 
 // WIP marks, each with where its session lives so every project can be counted
-app.get('/api/wip', (req, res) => {
+app.get('/api/wip', async (req, res) => {
   try {
+    await sessionScan.settled(); // until then a session's project can be unknown
     const sessions = new Map(scoped(scanner.cachedSessions(), {}).map((s) => [s.sessionId, s]));
     const wip = Object.entries(sessionState.getWipSessions()).map(([sessionId, entry]) => {
       const session = sessions.get(sessionId);
