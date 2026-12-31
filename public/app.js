@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
@@ -540,16 +541,21 @@ function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
   );
 }
 
-// $/bead: spend ÷ beads closed. With a machine dimension, spend is this machine's only,
-// because bead counts come from the local checkout.
-function beadCost({ beads, spend, localSpend, machines }) {
-  if (!beads?.hasBeads || beads.closed <= 0) return '—';
-  if (!beads.machine) return machines.length > 0 || typeof spend !== 'number' ? '—' : formatCost(spend / beads.closed);
-  const known = machines.some(m => m.machine === beads.machine);
-  if (!known || typeof localSpend !== 'number') return '—';
-  return formatCost(localSpend / beads.closed);
+// One bead number: a loading mark until it is known, a dash when it cannot be.
+function BeadNumber({ value, loading, title }) {
+  if (loading) return <output className="loading-pulse bead-number bead-loading" aria-label="Loading bead counts">···</output>;
+  if (value === null) return <span className="bead-number" title={title}>—</span>;
+  return <span className="bead-number">{value}</span>;
 }
-function beadLabel(beads) { return beads?.machine ? '$/Bead (this machine)' : '$/Bead'; }
+
+function BeadCount({ view, value }) {
+  return <BeadNumber value={value} loading={view.state === 'loading'} title={view.title} />;
+}
+
+function BeadCost({ view }) {
+  return <BeadNumber value={view.cost === null ? null : formatCost(view.cost)}
+    loading={view.state === 'loading' || view.costLoading} title={view.title} />;
+}
 
 // Both read the server's session cache, so call only after projects have loaded.
 function loadSessionHealth(setWipSessions, setDuplicates) {
@@ -584,7 +590,7 @@ function formatPercent(value) {
   return value == null ? '–' : `${Math.round(value)}%`;
 }
 
-function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, beads, machines, selectedMachine, onSelectMachine, localSpend, planUsage }) {
+function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
   return (
     <div className="top-bar">
       <span className="top-bar-title">CC-MISSION-CONTROL</span>
@@ -615,10 +621,10 @@ function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount
             <span className="stat-value">{formatPercent(planUsage.fiveHour)} / {formatPercent(planUsage.sevenDay)}</span>
           </span>
         )}
-        {beads?.hasBeads && (
-          <span className="stat-item money" title={beads.machine ? 'Spend on this machine ÷ beads closed in the local checkout' : '$/Bead = spend ÷ beads closed for the current scope and window'}>
-            <span className="stat-label">{beadLabel(beads)}</span>
-            <span className="stat-value cost">{beadCost({ beads, spend: stats.totalCost, localSpend: localSpend, machines })}</span>
+        {bead && (
+          <span className="stat-item money" title={bead.title}>
+            <span className="stat-label">{bead.label}</span>
+            <span className="stat-value cost"><BeadCost view={bead} /></span>
           </span>
         )}
       </div>
@@ -990,7 +996,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
   );
 }
 
-function Rollup({ aggregate, beads, machines, localSpend }) {
+function Rollup({ aggregate, bead, machines }) {
   const [collapsed, setCollapsed] = useStoredCollapse('rollupCollapsed',
     () => window.matchMedia('(max-height: 820px), (max-width: 1100px)').matches);
 
@@ -1002,26 +1008,24 @@ function Rollup({ aggregate, beads, machines, localSpend }) {
   const totalTokens = models.reduce((sum, [, m]) => sum + m.input + m.output + m.cacheRead + m.cacheWrite, 0);
   const totalSubTokens = subModels.reduce((sum, [, m]) => sum + m.input + m.output + m.cacheRead + m.cacheWrite, 0);
   const totalSubCost = subModels.reduce((sum, [, m]) => sum + m.cost, 0);
-  const hasBeads = beads?.hasBeads;
-
-  const digestParts = [
-    `${formatTokens(totalTokens)} tok`,
-    `${aggregate.totalSubagentCount || 0} subs`,
-  ];
-  if (hasBeads) {
-    digestParts.push(
-      `beads ${beads.closed}/${beads.created}`,
-      `$/bead ${beadCost({ beads, spend: aggregate.totalCost, localSpend, machines })}`
-    );
-  }
-  digestParts.push(formatDuration(aggregate.totalDurationMs));
 
   return (
     <>
       <div className="rollup-toggle" {...clickableProps(() => setCollapsed(!collapsed))}>
         <span className={`rollup-toggle-arrow ${collapsed ? 'collapsed' : ''}`}>▼</span>
         <span>ROLLUP</span>
-        {collapsed && <span className="rollup-digest">{digestParts.join(' · ')}</span>}
+        {collapsed && (
+          <span className="rollup-digest">
+            {formatTokens(totalTokens)} tok · {aggregate.totalSubagentCount || 0} subs
+            {bead && (
+              <>
+                {' · beads '}<BeadCount view={bead} value={bead.state === 'ready' ? `${bead.closed}/${bead.created}` : null} />
+                {' · $/bead '}<BeadCost view={bead} />
+              </>
+            )}
+            {' · '}{formatDuration(aggregate.totalDurationMs)}
+          </span>
+        )}
       </div>
       {!collapsed && (
         <div className="rollup">
@@ -1063,12 +1067,12 @@ function Rollup({ aggregate, beads, machines, localSpend }) {
             </div>
           </div>
         )}
-        {hasBeads && (
+        {bead && (
           <div className="rollup-section">
             <div className="rollup-title">Beads</div>
-            <div><span className="rollup-label">Closed</span> <span className="rollup-value">{beads.closed}</span></div>
-            <div><span className="rollup-label">Created</span> <span className="rollup-value">{beads.created}</span></div>
-            <div><span className="rollup-label">{beads.machine ? '$/bead (this machine)' : '$/bead'}</span> <span className="rollup-value cost">{beadCost({ beads, spend: aggregate.totalCost, localSpend, machines })}</span></div>
+            <div><span className="rollup-label">Closed</span> <span className="rollup-value"><BeadCount view={bead} value={bead.closed} /></span></div>
+            <div><span className="rollup-label">Created</span> <span className="rollup-value"><BeadCount view={bead} value={bead.created} /></span></div>
+            <div><span className="rollup-label">{bead.label.toLowerCase()}</span> <span className="rollup-value cost"><BeadCost view={bead} /></span></div>
           </div>
         )}
         <div className="rollup-section">
@@ -1179,8 +1183,11 @@ function App() {
   const [timeRange, setTimeRange] = useState({ from: null, to: null });
   const [beadsStats, setBeadsStats] = useState(null);
   const [globalBeads, setGlobalBeads] = useState(null);
-  const [localStats, setLocalStats] = useState(null);
-  const [localProjectStats, setLocalProjectStats] = useState(null);
+  // Spend behind $/Bead: null until it arrives for the current selection, NaN if it failed
+  const [spend, setSpend] = useState(null);
+  const [projectSpend, setProjectSpend] = useState(null);
+  const [localSpend, setLocalSpend] = useState(null);
+  const [localProjectSpend, setLocalProjectSpend] = useState(null);
   const [projectStats, setProjectStats] = useState(null);
   const [selectedMachine, setSelectedMachine] = useState(null);
   const [machines, setMachines] = useState([]);
@@ -1204,7 +1211,7 @@ function App() {
     },
   };
 
-  const localMachine = globalBeads?.machine ?? null;
+  const localMachine = stats.localMachine ?? null;
 
   // One query-string builder so every fetch carries the same scope
   const scopeQS = (sep, { project = true, machine = true, range = true } = {}) => {
@@ -1267,12 +1274,23 @@ function App() {
         .catch(onError || console.error);
     };
 
-    load(`/api/stats${scopeQS('?', { project: false })}`, setStats);
+    const loadStats = (url, setData, setCost) => load(url,
+      data => { setData(data); setCost(data.totalCost ?? NaN); },
+      err => {
+        console.error(err);
+        if (!cancelled) setCost(NaN);
+      });
+
+    setSpend(null);
+    setProjectSpend(null);
+    setBeadsStats(null);
+    setGlobalBeads(null);
+    loadStats(`/api/stats${scopeQS('?', { project: false })}`, setStats, setSpend);
 
     // Fetch project-scoped, windowed stats for the project view's Rollup + header
     // (currentProject.aggregate is computed once at scan time and ignores the time window)
     setProjectStats(null);
-    if (selectedProject !== '__all__') load(`/api/stats${scopeQS('?')}`, setProjectStats);
+    if (selectedProject !== '__all__') loadStats(`/api/stats${scopeQS('?')}`, setProjectStats, setProjectSpend);
     load(`/api/sessions/all${scopeQS('?')}`, data => { setSessions(data); setLoadingSessions(false); },
       err => {
         if (cancelled) return;
@@ -1282,8 +1300,8 @@ function App() {
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
-    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats(null); });
-    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => { if (!cancelled) setGlobalBeads(null); });
+    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats({ error: true }); });
+    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => { if (!cancelled) setGlobalBeads({ error: true }); });
     load('/api/plan-usage', setPlanUsage, () => { if (!cancelled) setPlanUsage(null); });
 
     return () => { cancelled = true; };
@@ -1294,14 +1312,22 @@ function App() {
   // fetches above on every mount.
   useEffect(() => {
     let cancelled = false;
-    const load = (url, setter) => {
-      fetch(url).then(r => r.json()).then(data => { if (!cancelled) setter(data); }).catch(console.error);
+    const load = (url, setCost) => {
+      fetch(url)
+        .then(r => r.json())
+        .then(data => { if (!cancelled) setCost(data.totalCost ?? NaN); })
+        .catch(err => {
+          console.error(err);
+          if (!cancelled) setCost(NaN);
+        });
     };
 
+    setLocalSpend(null);
+    setLocalProjectSpend(null);
     if (localMachine) {
-      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalStats);
-      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { machine: false })}`, setLocalProjectStats);
-    } else { setLocalStats(null); setLocalProjectStats(null); }
+      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalSpend);
+      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { machine: false })}`, setLocalProjectSpend);
+    }
     return () => { cancelled = true; };
   }, [localMachine, selectedProject, timeRange.from, timeRange.to]);
 
@@ -1395,6 +1421,9 @@ function App() {
 
   const localPaths = Object.fromEntries(projects.map(p => [p.key, p.localPath]));
 
+  const anyBeads = projects.some(p => p.hasBeads);
+  const topBead = beadView({ expected: anyBeads, beads: globalBeads, spend, localSpend, machines });
+
   const tableProps = {
     sortField, sortDir, onSort: handleSort,
     onStatusChange: handleStatusChange, onSummaryEdit: handleSummaryEdit,
@@ -1409,7 +1438,8 @@ function App() {
           totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
         {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
           tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject, localPathFor: (s) => localPaths[s.projectKey] }} />}
-        <Rollup aggregate={stats} beads={beadsStats} machines={machines} localSpend={localStats?.totalCost} />
+        <Rollup aggregate={stats} machines={machines}
+          bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
       </>
     );
   } else if (currentProject) {
@@ -1424,7 +1454,9 @@ function App() {
           totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
         {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
           tableProps={{ ...tableProps, localPathFor: () => currentProject.localPath }} />}
-        <Rollup aggregate={agg} beads={beadsStats} machines={machines} localSpend={localProjectStats?.totalCost} />
+        <Rollup aggregate={agg} machines={machines}
+          bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
+            spend: projectSpend, localSpend: localProjectSpend, machines })} />
       </>
     );
   } else {
@@ -1435,9 +1467,9 @@ function App() {
     <>
       <TopBar stats={stats} searchQuery={searchQuery} onSearch={(q) => applyFilters(q, wipFilter)}
         wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipCount={totalWipCount}
-        timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} beads={globalBeads}
+        timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} bead={topBead}
         machines={machines} selectedMachine={selectedMachine} onSelectMachine={(m) => { setSearchResults(null); setSelectedMachine(m); }}
-        localSpend={localStats?.totalCost} planUsage={planUsage} />
+        planUsage={planUsage} />
       <MirrorWarning duplicates={duplicates} />
       <div className="main-layout">
         <Sidebar
