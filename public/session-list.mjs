@@ -1,5 +1,5 @@
-// The rows of the session table, loaded a page at a time for one query, and the
-// WIP counts beside the projects.
+// The rows of the session table, loaded a page at a time for one query, the text
+// of their measured cells, and the WIP counts beside the projects.
 
 // `fetchPage(queryString, offset)` resolves to { total, rows }. `onChange` gets
 // { rows, total, loading, error } after every change; total is null until known.
@@ -51,6 +51,12 @@ export function createSessionList({ fetchPage, onChange }) {
       awaited = null;
     },
   };
+}
+
+// A session known only from history.jsonl has no measurements; its cells stay
+// empty, so they do not read as a measured zero.
+export function measuredText(value, format) {
+  return value === undefined ? '' : format(value);
 }
 
 // `wipSessions` is the /api/wip response. A session whose project is unknown

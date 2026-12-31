@@ -1,8 +1,8 @@
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 
-let createSessionList, wipCountsByProject;
-before(async () => { ({ createSessionList, wipCountsByProject } = await import('../public/session-list.mjs')); });
+let createSessionList, measuredText, wipCountsByProject;
+before(async () => { ({ createSessionList, measuredText, wipCountsByProject } = await import('../public/session-list.mjs')); });
 
 const row = (sessionId, over = {}) => ({ sessionId, status: null, summary: sessionId, ...over });
 const ids = (state) => state.rows.map((r) => r.sessionId);
@@ -188,5 +188,19 @@ describe('wipCountsByProject', () => {
   it('counts one machine when one is given', () => {
     assert.deepEqual(wipCountsByProject(wip, 'laptop'), { 'work/one': 1, 'work/two': 1 });
     assert.deepEqual(wipCountsByProject(wip, 'elsewhere'), {});
+  });
+});
+
+describe('measuredText', () => {
+  const dollars = (n) => `$${n.toFixed(2)}`;
+
+  it('is empty for a value the row does not have', () => {
+    const historyOnly = { sessionId: 'a', summary: 'typed once' };
+    assert.equal(measuredText(historyOnly.totalCost, dollars), '');
+  });
+
+  it('formats a value the row has, zero included', () => {
+    assert.equal(measuredText(1.5, dollars), '$1.50');
+    assert.equal(measuredText(0, dollars), '$0.00');
   });
 });

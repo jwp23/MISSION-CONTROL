@@ -4,7 +4,7 @@ import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
-import { createSessionList, wipCountsByProject } from "./session-list.mjs";
+import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
 
 // --- Utility Functions ---
 
@@ -882,19 +882,19 @@ const COLUMNS = [
   },
   {
     key: 'tokens', label: 'Tokens', className: 'col-tokens', prio: 2, sortField: 'totalTokens',
-    render: (s) => formatTokens(s.totalTokens)
+    render: (s) => measuredText(s.totalTokens, formatTokens)
   },
   {
     key: 'cost', label: 'Cost', className: 'col-cost', prio: 1, sortField: 'totalCost',
-    render: (s) => formatCost(s.totalCost)
+    render: (s) => measuredText(s.totalCost, formatCost)
   },
   {
     key: 'duration', label: 'Duration', className: 'col-duration', prio: 3, sortField: 'durationMs',
-    render: (s) => formatDuration(s.durationMs)
+    render: (s) => measuredText(s.durationMs, formatDuration)
   },
   {
     key: 'turns', label: 'Turns', className: 'col-turns', prio: 3, sortField: 'turnCount',
-    render: (s) => s.turnCount || 0
+    render: (s) => measuredText(s.turnCount, String)
   }
 ];
 
