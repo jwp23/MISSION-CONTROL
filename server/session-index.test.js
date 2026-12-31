@@ -46,6 +46,7 @@ describe('session index file', () => {
 
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.equal(index.db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    assert.equal(index.db.prepare('PRAGMA synchronous').get().synchronous, 1); // NORMAL
     assert.equal(index.isEmpty, true);
     assert.deepEqual(logged(), []);
   });

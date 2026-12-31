@@ -691,6 +691,52 @@ describe('transcripts that cannot be read', () => {
   });
 });
 
+describe('checkpoints', () => {
+  const FEW = 50_000;
+  const USUAL = 1000;
+  const interval = ({ db }) => db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint;
+  const walSize = () => fs.statSync(beside('index.db-wal')).size;
+
+  /** The checkpoint intervals in force while a refresh runs, and its result. */
+  async function watch(index) {
+    const seen = new Set();
+    let running = true;
+    const job = refresh(index).finally(() => { running = false; });
+    while (running) {
+      seen.add(interval(index));
+      await new Promise(setImmediate);
+    }
+    return { seen: [...seen], result: await job };
+  }
+
+  it('are few during a first build, which leaves an empty write-ahead log', async () => {
+    const files = Array.from({ length: 30 }, (_, i) => session(`s${i}`, [user(`s${i}`, 0), reply(`m${i}`, 1)]));
+    const index = openAt(beside('index.db'));
+
+    const first = await watch(index);
+
+    assert.deepEqual([first.seen, first.result.parsed], [[FEW], 30]);
+    assert.deepEqual([interval(index), walSize()], [USUAL, 0]);
+
+    for (const file of files) appendLine(file, reply('n', 2));
+    const second = await watch(index);
+
+    assert.deepEqual([second.seen, second.result.parsed], [[USUAL], 30]);
+    assert.ok(walSize() > 0);
+    await assertLikeNewBuild(index);
+  });
+
+  it('are as usual again after a first build that failed', async () => {
+    session('a', [user('a', 0), reply('m1', 1)]);
+    const index = openAt(beside('index.db'));
+    index.db.exec("CREATE TEMP TRIGGER stop BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'power cut'); END");
+
+    await assert.rejects(refresh(index), /power cut/);
+
+    assert.deepEqual([interval(index), walSize()], [USUAL, 0]);
+  });
+});
+
 describe('an interrupted refresh', () => {
   // Each stops the work at a later point
   const stops = {

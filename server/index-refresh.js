@@ -20,7 +20,7 @@ const scanner = require('./scanner');
 const { parseFiles } = require('./parse-pool');
 const { buildHistoryIndex, priceMessage } = require('./parser');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
-const { getMeta, setMeta, transaction } = require('./session-index');
+const { getMeta, setMeta, transaction, withFewCheckpoints } = require('./session-index');
 
 // A transaction ends at either limit, to keep the server answering
 const BATCH_FILES = 200;
@@ -263,15 +263,7 @@ async function updateHistory(db, sources) {
 
 // --- The refresh ---
 
-/**
- * Bring the index up to date with its sources, as sources.resolveSources gives
- * them. Sessions keep their previous rows until the last step replaces them in
- * one transaction. Only one refresh may run at a time in a process.
- * `parsed` counts the transcripts read, and `rebuilt` says that every session
- * was derived again. parseOptions are those of parseFiles.
- */
-async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {} }) {
-  const built = getMeta(db, 'built') === '1';
+async function runRefresh(db, { built, sources, localMachine, parseOptions }) {
   if (!built) setMeta(db, 'derive_all', '1');
   const fingerprint = currentPriceFingerprint();
   const repriced = await updateCosts(db, fingerprint);
@@ -282,6 +274,19 @@ async function refreshIndex({ db }, { sources, localMachine = null, parseOptions
   const rebuilt = deriveSessions(db, { localMachine });
   if (!built) setMeta(db, 'built', '1');
   return { parsed, removed, repriced, rebuilt };
+}
+
+/**
+ * Bring the index up to date with its sources, as sources.resolveSources gives
+ * them. Sessions keep their previous rows until the last step replaces them in
+ * one transaction. Only one refresh may run at a time in a process.
+ * `parsed` counts the transcripts read, and `rebuilt` says that every session
+ * was derived again. parseOptions are those of parseFiles.
+ */
+async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {} }) {
+  const built = getMeta(db, 'built') === '1';
+  const run = () => runRefresh(db, { built, sources, localMachine, parseOptions });
+  return built ? run() : withFewCheckpoints(db, run);
 }
 
 module.exports = { refreshIndex };
