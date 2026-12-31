@@ -208,7 +208,8 @@ function isDataError(err) {
 /**
  * Run a job that fills the index with few checkpoints, which takes about 3 s off
  * a first build of 27,500 files. The log grows to about 200 MB on the way, and
- * would stay that large while the server runs, so it is emptied at the end.
+ * would stay that large while the server runs, so it is emptied at the end,
+ * unless another server is using it: waiting for that would block this one.
  */
 async function withFewCheckpoints(db, job) {
   db.exec(`PRAGMA wal_autocheckpoint = ${BUILD_CHECKPOINT_PAGES}`);
@@ -216,7 +217,9 @@ async function withFewCheckpoints(db, job) {
     return await job();
   } finally {
     db.exec(`PRAGMA wal_autocheckpoint = ${CHECKPOINT_PAGES}`);
+    db.exec('PRAGMA busy_timeout = 0');
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   }
 }
 
@@ -300,7 +303,8 @@ function makePrivate(indexPath) {
   } catch (err) {
     if (err.code !== 'EEXIST') throw err;
   }
-  fs.chmodSync(indexPath, 0o600);
+  // A folder in its place would no longer be possible to enter
+  if (fs.statSync(indexPath).isFile()) fs.chmodSync(indexPath, 0o600);
 }
 
 function openFile(indexPath, codeFingerprint) {

@@ -290,6 +290,23 @@ describe('checkpoints', () => {
     await assertLikeNewBuild(index);
   });
 
+  it('do not wait at the end of a first build for a server that is reading', async () => {
+    session('a', [user('a', 0), reply('m1', 1)]);
+    const index = openAt(beside('index.db'));
+    const reader = openAt(beside('index.db'));
+    reader.db.exec('BEGIN');
+    reader.db.prepare('SELECT count(*) FROM files').get();
+
+    const start = performance.now();
+    await refresh(index);
+    const elapsed = performance.now() - start;
+    reader.db.exec('ROLLBACK');
+
+    assert.ok(elapsed < 2000, `took ${elapsed} ms`);
+    assert.equal(index.db.prepare('PRAGMA busy_timeout').get().timeout, 5000);
+    await assertLikeNewBuild(index);
+  });
+
   it('are as usual again after a first build that failed', async () => {
     session('a', [user('a', 0), reply('m1', 1)]);
     const index = openAt(beside('index.db'));
