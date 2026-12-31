@@ -18,8 +18,9 @@ function whereDenied(filePath) {
 /**
  * Keeps the paths that a refresh lacks the permission to read. What is there
  * may be as it was, so the index must not forget it, and the user is told.
+ * `log` takes the line about each path.
  */
-function trackUnreadable() {
+function trackUnreadable(log = (line) => console.error(line)) {
   const denied = new Set();
   const hidden = new Set();
 
@@ -31,7 +32,7 @@ function trackUnreadable() {
   function note(filePath, err, hides = filePath) {
     if (!DENIED_CODES.has(err.code)) return false;
     const where = whereDenied(path.resolve(filePath));
-    if (!denied.has(where)) console.error(`Error reading ${where}: ${err.message}`);
+    if (!denied.has(where)) log(`Error reading ${where}: ${err.message}`);
     denied.add(where);
     hidden.add(where).add(path.resolve(hides));
     return true;

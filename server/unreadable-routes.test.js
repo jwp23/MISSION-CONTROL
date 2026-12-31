@@ -1,4 +1,4 @@
-const { describe, it, before, after, beforeEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,4 +67,73 @@ describe('a server without permission to read', () => {
       assert.deepEqual(await ids(), ['desk', 'laptop']);
     });
   }
+});
+
+describe('a server started without permission to read the mirror config', () => {
+  let root, port, server, stderr, configPath;
+
+  beforeEach(async () => {
+    ({ root, port } = await scratchServer());
+    configPath = path.join(root, '.config', 'agent-downlink', 'config.toml');
+    stderr = '';
+  });
+
+  afterEach(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  async function start() {
+    server = await startServer(root, { stderr: 'pipe' });
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  }
+
+  const ids = async () => (await getJson(port, '/api/sessions')).rows.map((row) => row.sessionId).sort();
+
+  function writeConfig(mode) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, `mirror = ${JSON.stringify(path.join(root, 'mirror'))}\nmachine = "desk"\n`, { mode });
+  }
+
+  const addLocal = (id) =>
+    write(path.join(root, '.claude', 'projects', '-work', `${id}.jsonl`), [user(id, 0), reply(`m-${id}`, 1, { model: 'claude-opus-5' })]);
+
+  it('reads ~/.claude into an empty index, and goes on reading it', async () => {
+    writeConfig(0);
+    addLocal('first');
+    await start();
+    assert.deepEqual(await ids(), ['first']);
+
+    addLocal('second');
+    await getJson(port, '/api/projects');
+    assert.deepEqual(await ids(), ['first', 'second']);
+    assert.deepEqual(await getJson(port, '/api/unreadable'), [configPath]);
+  });
+
+  it('keeps the sessions of the mirror and the name of this machine, and logs one line', { timeout: 20_000 }, async () => {
+    writeConfig(0o600);
+    for (const machine of ['desk', 'laptop']) {
+      write(path.join(root, 'mirror', machine, 'claude-code', 'projects', '-work', 'both.jsonl'),
+        [user('both', 0), reply('m-both', 1, { model: 'claude-opus-5' })]);
+    }
+    addLocal('local');
+    await start();
+    assert.deepEqual(await ids(), ['both']);
+    // By the newest session, the other machine would come first
+    write(path.join(root, 'mirror', 'laptop', 'claude-code', 'projects', '-work', 'newer.jsonl'),
+      [user('newer', 50), reply('m-newer', 51, { model: 'claude-opus-5' })]);
+    await getJson(port, '/api/projects');
+    await stopServer(server);
+    fs.chmodSync(configPath, 0);
+    stderr = '';
+
+    await start();
+    // Only the refresh at the start runs, and names the path when it has ended
+    while ((await getJson(port, '/api/unreadable')).length === 0) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    assert.deepEqual(await ids(), ['both', 'newer']);
+    assert.equal((await getJson(port, '/api/stats')).localMachine, 'desk');
+    const { machine } = await getJson(port, '/api/sessions/both');
+    assert.equal(machine, 'desk');
+    assert.match(stderr, /^Error reading .*config\.toml: EACCES.*\n$/);
+  });
 });

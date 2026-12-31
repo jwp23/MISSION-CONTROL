@@ -33,7 +33,7 @@ pricing.startAutoRefresh();
 
 const sources = require('./sources');
 const { openIndex, getMeta } = require('./session-index');
-const { refreshIndex } = require('./index-refresh');
+const { refreshIndex, knownMirror } = require('./index-refresh');
 const { trackUnreadable } = require('./unreadable-paths');
 const queries = require('./index-queries');
 
@@ -51,7 +51,7 @@ async function readSources() {
   await firstRefresh; // new prices mean recalculating every cost, so wait for them
   const unreadable = trackUnreadable();
   try {
-    const resolved = sources.resolveSources({ unreadable });
+    const resolved = sources.resolveSources({ unreadable, knownMirror: knownMirror(index) });
     localMachine = resolved.localMachine;
     await refreshIndex(index, { ...resolved, unreadable });
   } finally {
@@ -292,8 +292,10 @@ const port = cfg.port || 9000;
 // Loopback only: the API has no authentication
 app.listen(port, '127.0.0.1', () => {
   console.log(`CC-Mission-Control running at http://localhost:${port}`);
-  // Requests can be answered before the first refresh gets to this
-  const { sources: list, localMachine: machine } = sources.resolveSources();
+  // Requests can be answered before the first refresh gets to this, which will log what is wrong
+  const { sources: list, localMachine: machine } = sources.resolveSources({
+    unreadable: trackUnreadable(() => {}), log: () => {}, knownMirror: knownMirror(index)
+  });
   localMachine = machine;
   console.log(`Sources: ${list.map(s => s.machine ?? 'local').join(', ')}`);
   console.log(`Claude data: ${cfg.claudeDir}`);

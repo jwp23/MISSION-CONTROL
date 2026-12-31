@@ -1,11 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { resolveWithin } = require('./paths');
+const { DEAD_END_CODES, resolveWithin } = require('./paths');
 const { trackUnreadable } = require('./unreadable-paths');
-
-// What a path gives that can never lead to a transcript, such as a link to itself
-const DEAD_END_CODES = new Set(['ELOOP', 'ENAMETOOLONG', 'ENOTDIR']);
 
 /**
  * Look at a path with `read`. One that is not there gives `fallback`, as do a

@@ -3,7 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { parse } = require('smol-toml');
 const config = require('./config');
-const { resolveWithin } = require('./paths');
+const { DEAD_END_CODES, resolveWithin } = require('./paths');
 const { trackUnreadable } = require('./unreadable-paths');
 
 const DOWNLINK_CONFIG = path.join(os.homedir(), '.config', 'agent-downlink', 'config.toml');
@@ -37,15 +37,19 @@ function readDownlinkConfig(configPath, homeDir) {
   return { mirror, machine: parsed.machine };
 }
 
+/** Whether an error says that there is nothing at a path, rather than that it could not be read. */
+const isAbsence = (err) => err.code === 'ENOENT' || DEAD_END_CODES.has(err.code);
+
 /**
- * Whether a folder is there. One that may not be looked at counts as there, so
- * that its source stays in the list and what is known of it is kept.
+ * Whether a folder is there. One that cannot be looked at counts as there, so
+ * that its source stays in the list and what is known of it is kept: the scan
+ * passes over it for lack of permission, and fails on any other error.
  */
 function isPresent(dir, unreadable) {
   try {
     return fs.statSync(dir, { throwIfNoEntry: false }) !== undefined;
   } catch (err) {
-    return unreadable.note(dir, err);
+    return unreadable.note(dir, err) || !isAbsence(err);
   }
 }
 
@@ -74,30 +78,36 @@ function coworkSource(coworkDir, machine, unreadable) {
 
 /**
  * Claude Code sources: every machine in the agent-downlink mirror, or on
- * any failure the local Claude directory only. Without permission to read the
- * mirror or its config there are none: the sessions of the mirror are kept, and
- * the local directory would add its own machine's a second time.
+ * any failure the local Claude directory only. When the mirror or its config
+ * cannot be read and the index has sessions of a mirror, there are none, and
+ * `mirrorOutOfReach` says to keep those sessions: the local directory has only
+ * this machine's, which would replace them.
  */
-function claudeCodeSources({ configPath, homeDir, claudeDir, log, unreadable }) {
-  let localMachine = null;
+function claudeCodeSources({ configPath, homeDir, claudeDir, log, unreadable, knownMirror }) {
+  const local = { sources: [localSource(claudeDir)], localMachine: null };
+  let downlink = null;
   try {
-    const downlink = readDownlinkConfig(configPath, homeDir);
-    if (!downlink) return { sources: [localSource(claudeDir)], localMachine };
-    localMachine = downlink.machine;
-    return { sources: mirrorSources(downlink.mirror, unreadable), localMachine };
+    downlink = readDownlinkConfig(configPath, homeDir);
+    if (!downlink) return local;
+    const sources = mirrorSources(downlink.mirror, unreadable);
+    // Without a machine that can be entered or one that is known, the mirror has nothing to show
+    if (!knownMirror && sources.every(({ projectsDir }) => unreadable.hides(projectsDir))) return local;
+    return { sources, localMachine: downlink.machine };
   } catch (err) {
-    // Without the config, all that is known of the mirror is that it is in the home directory
-    const hides = err.path === configPath ? homeDir : err.path;
-    if (unreadable.note(err.path ?? configPath, err, hides)) return { sources: [], localMachine };
-    log(`[sources] agent-downlink mirror unavailable, using ${claudeDir}: ${err.message}`);
-    return { sources: [localSource(claudeDir)], localMachine: null };
+    const isDenied = unreadable.note(err.path ?? configPath, err);
+    const isKept = knownMirror && (isDenied || (err.syscall && !isAbsence(err)));
+    const instead = isKept ? 'keeping its sessions' : `using ${claudeDir}`;
+    if (!isDenied) log(`[sources] agent-downlink mirror unavailable, ${instead}: ${err.message}`);
+    if (!isKept) return local;
+    return { sources: [], localMachine: downlink?.machine ?? knownMirror.localMachine, mirrorOutOfReach: true };
   }
 }
 
 /**
  * Resolve where session transcripts are read from: Claude Code sources
  * first, then this machine's Cowork directory when it exists. Paths that may
- * not be read are noted in `opts.unreadable`.
+ * not be read are noted in `opts.unreadable`. `opts.knownMirror` is what
+ * knownMirror in index-refresh.js says of the index.
  */
 function resolveSources(opts = {}) {
   const configPath = opts.configPath || DOWNLINK_CONFIG;
@@ -106,7 +116,8 @@ function resolveSources(opts = {}) {
   const coworkDir = opts.coworkDir || COWORK_DIR;
   const log = opts.log || console.warn;
   const unreadable = opts.unreadable || trackUnreadable();
-  const resolved = claudeCodeSources({ configPath, homeDir, claudeDir, log, unreadable });
+  const knownMirror = opts.knownMirror ?? null;
+  const resolved = claudeCodeSources({ configPath, homeDir, claudeDir, log, unreadable, knownMirror });
   resolved.sources.push(...coworkSource(coworkDir, resolved.localMachine, unreadable));
   return resolved;
 }

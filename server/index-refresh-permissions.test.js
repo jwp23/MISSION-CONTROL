@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { getMeta } = require('./session-index');
+const { knownMirror } = require('./index-refresh');
+const { resolveSources } = require('./sources');
 const { trackUnreadable } = require('./unreadable-paths');
 const { content, rowOf, appendLine, writeHistory, refresh, setUpIndexes } = require('./index-harness');
 const { LOCAL, user, reply, beside, machineDir, session, subagent, coworkMeta, coworkSession } = require('./transcript-tree');
@@ -155,6 +157,27 @@ describe('without permission to read', () => {
       await assertLikeNewBuild(index);
     });
   }
+
+  it('to the config, keeps every Claude Code session wherever it is stored, and follows Cowork', async () => {
+    const a = session('a', [user('a', 0, 'Short goal'), reply('m1', 1)]);
+    writeHistory([['a', TEXT]]);
+    const [gone, kept] = ['aaaaaaaa', 'bbbbbbbb'].map((id) => coworkSession(id, { title: id }, [user(id, 0), reply(`m-${id}`, 1)]));
+    const index = await builtIndex();
+    fs.rmSync(gone);
+    // The tree is outside this home folder
+    const configPath = beside('home/config.toml');
+    fs.mkdirSync(beside('home'));
+    fs.writeFileSync(configPath, '', { mode: 0 });
+    const unreadable = trackUnreadable();
+
+    const resolved = resolveSources({
+      configPath, homeDir: beside('home'), claudeDir: beside('home/.claude'), coworkDir: cowork(), unreadable,
+      knownMirror: knownMirror(index)
+    });
+    await refresh(index, { ...resolved, unreadable });
+
+    assert.deepEqual([rowOf(index, a)?.summary, rowOf(index, gone), rowOf(index, kept)?.machine], [TEXT, undefined, LOCAL]);
+  });
 
   it('keeps what was read of a source that is not in the list for that reason', async () => {
     const a = session('a', [user('a', 0, 'Short goal'), reply('m1', 1)]);

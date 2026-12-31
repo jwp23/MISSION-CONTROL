@@ -1,5 +1,8 @@
 const path = require('node:path');
 
+// What a path gives that can never lead to a file, such as a link to itself
+const DEAD_END_CODES = new Set(['ELOOP', 'ENAMETOOLONG', 'ENOTDIR']);
+
 /**
  * Resolve a path and reject it unless it stays within baseDir.
  * Guards filesystem access against traversal from user-controlled input.
@@ -12,4 +15,4 @@ function resolveWithin(baseDir, candidate) {
   return resolved;
 }
 
-module.exports = { resolveWithin };
+module.exports = { DEAD_END_CODES, resolveWithin };
