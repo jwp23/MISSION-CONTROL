@@ -1,4 +1,4 @@
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -60,6 +60,58 @@ describe('session state', () => {
     sessionState.setSummary('s1', 'Edited');
     sessionState.setStatus('s1', 'wip');
     sessionState.setStatus('s1', null);
+    sessionState.load(statePath);
+
+    assert.equal(sessionState.getSummary('s1'), 'Edited');
+  });
+
+  const backups = () => fs.readdirSync(dir).filter((f) => f.startsWith('session-state.json.corrupt-'));
+
+  for (const [name, content] of [
+    ['is cut off', '{"sessions": {"s1": {"status": "wip"'],
+    ['is empty', ''],
+    ['holds null', 'null'],
+    ['has no sessions object', '{}'],
+    ['lists its sessions in an array', '{"sessions": []}']
+  ]) {
+    it(`sets aside a state file that ${name}, so a save cannot erase it`, () => {
+      fs.writeFileSync(statePath, content);
+      const log = mock.method(console, 'warn', () => {});
+      try {
+        sessionState.load(statePath);
+        sessionState.setStatus('s2', 'wip');
+
+        const [backup, ...others] = backups();
+        assert.deepEqual(others, []);
+        assert.equal(fs.readFileSync(path.join(dir, backup), 'utf8'), content);
+        assert.deepEqual(log.mock.calls.map((c) => c.arguments),
+          [[`session-state: ${statePath} is corrupt, moved to ${path.join(dir, backup)}`]]);
+        assert.deepEqual(Object.keys(sessionState.getWipSessions()), ['s2']);
+      } finally {
+        log.mock.restore();
+      }
+    });
+  }
+
+  it('throws on a state file it cannot read, rather than treating it as empty', () => {
+    fs.mkdirSync(statePath);
+
+    assert.throws(() => sessionState.load(statePath), { code: 'EISDIR' });
+  });
+
+  it('leaves the saved state whole when a write fails part way', () => {
+    sessionState.setSummary('s1', 'Edited');
+    const writeFile = fs.writeFileSync;
+    // A full disk: part of the data is written, then the write fails
+    const write = mock.method(fs, 'writeFileSync', (file, data) => {
+      writeFile(file, data.slice(0, 10));
+      throw new Error('ENOSPC');
+    });
+    try {
+      assert.throws(() => sessionState.setSummary('s2', 'More'), /ENOSPC/);
+    } finally {
+      write.mock.restore();
+    }
     sessionState.load(statePath);
 
     assert.equal(sessionState.getSummary('s1'), 'Edited');

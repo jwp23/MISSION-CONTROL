@@ -30,7 +30,7 @@ venv/
 .playwright-mcp/
 
 # Runtime state
-session-state.json
+session-state.json*
 pricing-history.json
 
 # Local config (copy config.example.json to config.json and customize)
