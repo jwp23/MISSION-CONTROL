@@ -46,11 +46,21 @@ let localMachine = null;
 // Paths that the last refresh lacked the permission to read
 let unreadablePaths = [];
 
+/** Note the running sessions that may not be read. The routes that list them deal with any other error. */
+function checkActiveSessions(unreadable) {
+  try {
+    scanner.getActiveSessions(unreadable);
+  } catch {
+    // Not a reason for the refresh to fail
+  }
+}
+
 /** Bring the index up to date with every source. */
 async function readSources() {
   await firstRefresh; // new prices mean recalculating every cost, so wait for them
   const unreadable = trackUnreadable();
   try {
+    checkActiveSessions(unreadable);
     const resolved = sources.resolveSources({ unreadable, knownMirror: knownMirror(index) });
     localMachine = resolved.localMachine;
     await refreshIndex(index, { ...resolved, unreadable });

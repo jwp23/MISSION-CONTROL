@@ -45,6 +45,28 @@ describe('a server without permission to read', () => {
     'the config that names the mirror': () => path.join(root, '.config', 'agent-downlink', 'config.toml')
   };
 
+  for (const [how, mode] of [['listed', 0o300], ['entered', 0o600]]) {
+    it(`has no active sessions, and names their folder, while it may not be ${how}`, async () => {
+      const folder = path.join(root, '.claude', 'sessions');
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, 'running.json'), JSON.stringify({ pid: process.pid, cwd: '/work' }));
+      assert.equal((await getJson(port, '/api/active')).length, 1);
+      fs.chmodSync(folder, mode);
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/active`);
+        assert.deepEqual([response.status, await response.json()], [200, []]);
+        assert.deepEqual((await getJson(port, '/api/stats')).activeSessions, []);
+        await getJson(port, '/api/projects');
+        assert.deepEqual(await getJson(port, '/api/unreadable'), [folder]);
+        // Once for the refresh, and not for each request
+        assert.equal(stderr.match(/Error reading/g).length, 1);
+      } finally {
+        fs.chmodSync(folder, 0o700);
+        fs.rmSync(folder, { recursive: true });
+      }
+    });
+  }
+
   for (const [place, find] of Object.entries(PLACES)) {
     it(`keeps every session and names ${place}, until it can be read`, async () => {
       const locked = find();

@@ -95,20 +95,19 @@ function listSubagentFiles(sessionsDir, sessionId, unreadable) {
 }
 
 /**
- * Get active Claude Code sessions (currently running)
+ * Get active Claude Code sessions (currently running). Those out of reach for
+ * lack of permission are left out, and noted in `unreadable`; by default nothing
+ * is logged of them, since the dashboard asks every few seconds.
  */
-function getActiveSessions() {
-  const cfg = config.get();
-  const sessionsDir = path.join(cfg.claudeDir, 'sessions');
-  if (!fs.existsSync(sessionsDir)) return [];
-
+function getActiveSessions(unreadable = trackUnreadable(() => {})) {
+  const sessionsDir = path.join(config.get().claudeDir, 'sessions');
   const active = [];
-  const entries = fs.readdirSync(sessionsDir);
 
-  for (const entry of entries) {
+  for (const entry of listFolder(sessionsDir, unreadable)) {
     if (!entry.endsWith('.json')) continue;
+    const filePath = path.join(sessionsDir, entry);
     try {
-      const data = JSON.parse(fs.readFileSync(path.join(sessionsDir, entry), 'utf8'));
+      const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       // Check if PID is still running
       try {
         process.kill(data.pid, 0); // Signal 0 tests existence
@@ -116,8 +115,8 @@ function getActiveSessions() {
       } catch {
         // Process not running
       }
-    } catch {
-      continue;
+    } catch (err) {
+      unreadable.note(filePath, err);
     }
   }
 
