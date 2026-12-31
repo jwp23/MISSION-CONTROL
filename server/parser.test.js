@@ -10,6 +10,9 @@ const pricing = require('./pricing');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
+// Pricing a message without this would create the price history in the repo
+before(() => pricing.init({ historyPath: path.join(tmpDir, 'pricing-history.json') }));
+
 function writeFixture(name, lines) {
   const p = path.join(tmpDir, name);
   fs.writeFileSync(p, lines.join('\n') + '\n');

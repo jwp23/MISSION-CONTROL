@@ -20,3 +20,5 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
+      - name: Check that the tests wrote nothing into the checkout
+        run: "! git status --porcelain --ignored | grep -v '^!! node_modules/$'"
