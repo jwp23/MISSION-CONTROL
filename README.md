@@ -97,7 +97,7 @@ Claude Code writes one line per content block and copies earlier messages into r
 
 ### Pricing
 
-MISSION-CONTROL fetches Claude API pricing from LiteLLM's community JSON at startup and refreshes it every 24 hours while running. Prices are stored as dated entries in `pricing-history.json` (gitignored, seeded with a baseline on first run). This ensures historical sessions retain the pricing in effect on their date, rather than being repriced at current rates. Models that charge more for prompts over 100,000 tokens (cache reads and writes included) are costed at the higher rates for those messages; a snapshot recorded without those rates borrows them from a later one with the same base rates. The app is offline-safe — if LiteLLM is unreachable, it falls back to the last known historical pricing.
+MISSION-CONTROL fetches Claude API pricing from LiteLLM's community JSON at startup and refreshes it every 24 hours while running. Prices are stored as dated entries in `pricing-history.json` (gitignored, seeded with a baseline on first run). This ensures historical sessions retain the pricing in effect on their date, rather than being repriced at current rates. Models that charge more for prompts over 100,000 tokens (cache reads and writes included) are costed at the higher rates for those messages; a snapshot recorded without those rates borrows them from a later one with the same base rates. The app is offline-safe — if LiteLLM is unreachable or does not answer within 5 seconds, it falls back to the last known historical pricing.
 
 The `pricing` key in `config.json` acts as a manual override for any model, useful when you need to test specific rates or apply custom adjustments. If you're upgrading and already have a `pricing` block in your `config.json`, it will override fetched pricing entirely — delete it unless you intend a manual override.
 
@@ -187,16 +187,15 @@ All endpoints return JSON.
 |--------|----------|-------------|
 | `GET` | `/api/projects` | List all discovered projects with aggregate stats |
 | `GET` | `/api/projects/:path/sessions` | Sessions for a specific project |
-| `GET` | `/api/sessions/all` | All sessions across all projects |
+| `GET` | `/api/sessions` | One page of sessions, as `{ total, rows }`. Takes the scope parameters plus `q`, `status=wip`, `sort`, `dir`, `offset` and `limit` (default 100, at most 500) |
 | `GET` | `/api/sessions/:id` | Detailed session metrics |
-| `GET` | `/api/search?q=query` | Search sessions by summary or ID |
 | `GET` | `/api/stats` | Global aggregate statistics |
 | `GET` | `/api/usage-stats` | Token/cost breakdown per day, week or month, depending on the length of the window, plus the daily breakdown (filterable by project) |
 | `GET` | `/api/monthly-stats` | Monthly token/cost breakdown (filterable by project) |
 | `GET` | `/api/machines` | Per-machine totals; `[]` when there is a single source |
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |
 | `GET` | `/api/active` | Currently running Claude Code sessions |
-| `GET` | `/api/wip` | Sessions marked as WIP |
+| `GET` | `/api/wip` | Sessions marked as WIP, with each one's `projectKey` and `machine` |
 | `GET` | `/api/config` | Current configuration |
 | `PUT` | `/api/config` | Update configuration |
 | `PUT` | `/api/sessions/:id/status` | Set session status (wip/complete/null) |

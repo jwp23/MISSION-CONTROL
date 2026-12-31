@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
+import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
 
 // --- Utility Functions ---
 
@@ -540,16 +542,21 @@ function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
   );
 }
 
-// $/bead: spend ÷ beads closed. With a machine dimension, spend is this machine's only,
-// because bead counts come from the local checkout.
-function beadCost({ beads, spend, localSpend, machines }) {
-  if (!beads?.hasBeads || beads.closed <= 0) return '—';
-  if (!beads.machine) return machines.length > 0 || typeof spend !== 'number' ? '—' : formatCost(spend / beads.closed);
-  const known = machines.some(m => m.machine === beads.machine);
-  if (!known || typeof localSpend !== 'number') return '—';
-  return formatCost(localSpend / beads.closed);
+// One bead number: a loading mark until it is known, a dash when it cannot be.
+function BeadNumber({ value, loading, title }) {
+  if (loading) return <output className="loading-pulse bead-number bead-loading" aria-label="Loading bead counts">···</output>;
+  if (value === null) return <span className="bead-number" title={title}>—</span>;
+  return <span className="bead-number">{value}</span>;
 }
-function beadLabel(beads) { return beads?.machine ? '$/Bead (this machine)' : '$/Bead'; }
+
+function BeadCount({ view, value }) {
+  return <BeadNumber value={value} loading={view.state === 'loading'} title={view.title} />;
+}
+
+function BeadCost({ view }) {
+  return <BeadNumber value={view.cost === null ? null : formatCost(view.cost)}
+    loading={view.state === 'loading' || view.costLoading} title={view.title} />;
+}
 
 // Both read the server's session cache, so call only after projects have loaded.
 function loadSessionHealth(setWipSessions, setDuplicates) {
@@ -584,7 +591,7 @@ function formatPercent(value) {
   return value == null ? '–' : `${Math.round(value)}%`;
 }
 
-function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, beads, machines, selectedMachine, onSelectMachine, localSpend, planUsage }) {
+function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
   return (
     <div className="top-bar">
       <span className="top-bar-title">CC-MISSION-CONTROL</span>
@@ -615,10 +622,10 @@ function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount
             <span className="stat-value">{formatPercent(planUsage.fiveHour)} / {formatPercent(planUsage.sevenDay)}</span>
           </span>
         )}
-        {beads?.hasBeads && (
-          <span className="stat-item money" title={beads.machine ? 'Spend on this machine ÷ beads closed in the local checkout' : '$/Bead = spend ÷ beads closed for the current scope and window'}>
-            <span className="stat-label">{beadLabel(beads)}</span>
-            <span className="stat-value cost">{beadCost({ beads, spend: stats.totalCost, localSpend: localSpend, machines })}</span>
+        {bead && (
+          <span className="stat-item money" title={bead.title}>
+            <span className="stat-label">{bead.label}</span>
+            <span className="stat-value cost"><BeadCost view={bead} /></span>
           </span>
         )}
       </div>
@@ -708,7 +715,7 @@ function StatusDot({ sessionId, status, onChange }) {
       body: JSON.stringify({ status: next })
     })
       .then(r => r.json())
-      .then(() => onChange(sessionId, next))
+      .then(() => onChange(next))
       .catch(console.error);
   };
 
@@ -779,7 +786,7 @@ const COLUMNS = [
   {
     key: 'status', label: '', className: 'col-status', prio: 1, sortField: null,
     render: (s, ctx) => (
-      s.sessionId && <StatusDot sessionId={s.sessionId} status={s.status} onChange={ctx.onStatusChange} />
+      s.sessionId && <StatusDot sessionId={s.sessionId} status={s.status} onChange={(status) => ctx.onStatusChange(s, status)} />
     )
   },
   {
@@ -850,11 +857,12 @@ const COLUMNS = [
   },
   {
     key: 'project', label: 'Project', className: 'col-project', prio: 1, sortField: 'projectName',
-    render: (s, ctx) => (
+    // A session known only from history.jsonl has no project to select
+    render: (s, ctx) => s.projectKey ? (
       <span className={`project-link ${s.projectName?.includes('/') ? 'is-path' : ''}`} {...clickableProps((e) => { e.stopPropagation(); ctx.onSelectProject?.(s.projectKey); })}>
         <bdi>{s.projectName || '-'}</bdi>
       </span>
-    ),
+    ) : '-',
     title: (s) => s.projectName
   },
   {
@@ -875,35 +883,48 @@ const COLUMNS = [
   },
   {
     key: 'tokens', label: 'Tokens', className: 'col-tokens', prio: 2, sortField: 'totalTokens',
-    render: (s) => formatTokens(s.totalTokens)
+    render: (s) => measuredText(s.totalTokens, formatTokens)
   },
   {
     key: 'cost', label: 'Cost', className: 'col-cost', prio: 1, sortField: 'totalCost',
-    render: (s) => formatCost(s.totalCost)
+    render: (s) => measuredText(s.totalCost, formatCost)
   },
   {
     key: 'duration', label: 'Duration', className: 'col-duration', prio: 3, sortField: 'durationMs',
-    render: (s) => formatDuration(s.durationMs)
+    render: (s) => measuredText(s.durationMs, formatDuration)
   },
   {
     key: 'turns', label: 'Turns', className: 'col-turns', prio: 3, sortField: 'turnCount',
-    render: (s) => s.turnCount || 0
+    render: (s) => measuredText(s.turnCount, String)
   }
 ];
 
-function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, onSummaryEdit, showProject, showMachine, onSelectProject, localMachine, localPathFor }) {
+// Placed after the last row; calls onNear once that is about to scroll into view.
+function ListEnd({ onNear }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting) onNear(); },
+      { root: ref.current.closest('.session-table-container'), rootMargin: '0px 0px 600px 0px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="session-list-end" ref={ref}></div>;
+}
+
+function LoadError({ message, onRetry }) {
+  return (
+    <div className="session-load-error" role="alert">
+      <span>{message}</span>
+      <button type="button" onClick={onRetry}>Retry</button>
+    </div>
+  );
+}
+
+function SessionTable({ list, sortField, sortDir, onSort, onStatusChange, onSummaryEdit, showProject, showMachine, onSelectProject, localMachine, localPathFor }) {
   const [restoring, setRestoring] = useState(null);
   const [restoreMsg, setRestoreMsg] = useState(null);
   const [copied, setCopied] = useState(null);
-
-  const sorted = [...sessions].sort((a, b) => {
-    let aVal = a[sortField];
-    let bVal = b[sortField];
-    if (typeof aVal === 'string' && typeof bVal === 'string') {
-      return sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-    }
-    return sortDir === 'asc' ? (aVal || 0) - (bVal || 0) : (bVal || 0) - (aVal || 0);
-  });
 
   const handleSort = (field) => {
     if (sortField === field) {
@@ -958,6 +979,15 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
     localMachine, localPathFor
   };
 
+  let end = null;
+  if (list.loading) {
+    end = <div className="session-list-loading"><span className="loading-pulse">Loading more sessions...</span></div>;
+  } else if (list.error) {
+    end = <LoadError message="More sessions could not be loaded" onRetry={list.loadMore} />;
+  } else if (list.rows.length < list.total) {
+    end = <ListEnd onNear={list.loadMore} />;
+  }
+
   return (
     <div className="session-table-container">
       <table className="session-table">
@@ -975,7 +1005,7 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
           </tr>
         </thead>
         <tbody>
-          {sorted.map((s, i) => (
+          {list.rows.map((s, i) => (
             <tr key={`${s.sessionId}-${i}`}>
               {columns.map(c => (
                 <td key={c.key} className={`${c.className} prio-${c.prio}`} title={c.title ? c.title(s) : undefined}>
@@ -986,11 +1016,12 @@ function SessionTable({ sessions, sortField, sortDir, onSort, onStatusChange, on
           ))}
         </tbody>
       </table>
+      {end}
     </div>
   );
 }
 
-function Rollup({ aggregate, beads, machines, localSpend }) {
+function Rollup({ aggregate, bead, machines }) {
   const [collapsed, setCollapsed] = useStoredCollapse('rollupCollapsed',
     () => window.matchMedia('(max-height: 820px), (max-width: 1100px)').matches);
 
@@ -1002,26 +1033,24 @@ function Rollup({ aggregate, beads, machines, localSpend }) {
   const totalTokens = models.reduce((sum, [, m]) => sum + m.input + m.output + m.cacheRead + m.cacheWrite, 0);
   const totalSubTokens = subModels.reduce((sum, [, m]) => sum + m.input + m.output + m.cacheRead + m.cacheWrite, 0);
   const totalSubCost = subModels.reduce((sum, [, m]) => sum + m.cost, 0);
-  const hasBeads = beads?.hasBeads;
-
-  const digestParts = [
-    `${formatTokens(totalTokens)} tok`,
-    `${aggregate.totalSubagentCount || 0} subs`,
-  ];
-  if (hasBeads) {
-    digestParts.push(
-      `beads ${beads.closed}/${beads.created}`,
-      `$/bead ${beadCost({ beads, spend: aggregate.totalCost, localSpend, machines })}`
-    );
-  }
-  digestParts.push(formatDuration(aggregate.totalDurationMs));
 
   return (
     <>
       <div className="rollup-toggle" {...clickableProps(() => setCollapsed(!collapsed))}>
         <span className={`rollup-toggle-arrow ${collapsed ? 'collapsed' : ''}`}>▼</span>
         <span>ROLLUP</span>
-        {collapsed && <span className="rollup-digest">{digestParts.join(' · ')}</span>}
+        {collapsed && (
+          <span className="rollup-digest">
+            {formatTokens(totalTokens)} tok · {aggregate.totalSubagentCount || 0} subs
+            {bead && (
+              <>
+                {' · beads '}<BeadCount view={bead} value={bead.state === 'ready' ? `${bead.closed}/${bead.created}` : null} />
+                {' · $/bead '}<BeadCost view={bead} />
+              </>
+            )}
+            {' · '}{formatDuration(aggregate.totalDurationMs)}
+          </span>
+        )}
       </div>
       {!collapsed && (
         <div className="rollup">
@@ -1063,12 +1092,12 @@ function Rollup({ aggregate, beads, machines, localSpend }) {
             </div>
           </div>
         )}
-        {hasBeads && (
+        {bead && (
           <div className="rollup-section">
             <div className="rollup-title">Beads</div>
-            <div><span className="rollup-label">Closed</span> <span className="rollup-value">{beads.closed}</span></div>
-            <div><span className="rollup-label">Created</span> <span className="rollup-value">{beads.created}</span></div>
-            <div><span className="rollup-label">{beads.machine ? '$/bead (this machine)' : '$/bead'}</span> <span className="rollup-value cost">{beadCost({ beads, spend: aggregate.totalCost, localSpend, machines })}</span></div>
+            <div><span className="rollup-label">Closed</span> <span className="rollup-value"><BeadCount view={bead} value={bead.closed} /></span></div>
+            <div><span className="rollup-label">Created</span> <span className="rollup-value"><BeadCount view={bead} value={bead.created} /></span></div>
+            <div><span className="rollup-label">{bead.label.toLowerCase()}</span> <span className="rollup-value cost"><BeadCost view={bead} /></span></div>
           </div>
         )}
         <div className="rollup-section">
@@ -1131,14 +1160,61 @@ function rangeQuery(timeRange, sep) {
   return sep + parts.join('&');
 }
 
-function SessionsPane({ loading, sessions, tableProps }) {
+async function fetchSessionPage(query, offset) {
+  const response = await fetch(`/api/sessions?${query}&offset=${offset}`);
+  const page = await response.json();
+  if (!response.ok) throw new Error(page.error);
+  return page;
+}
+
+// The rows for `query`, starting again from the first page whenever it changes.
+// Layout effects, so rows of the previous query are never painted under the new one.
+function useSessionList(query) {
+  const [state, setState] = useState({ rows: [], total: null, loading: true, error: null });
+  const list = useRef(null);
+  useLayoutEffect(() => {
+    list.current = createSessionList({ fetchPage: fetchSessionPage, onChange: setState });
+    return () => list.current.close();
+  }, []);
+  useLayoutEffect(() => { list.current.show(query); }, [query]);
+  useEffect(() => { if (state.error) console.error('Failed to load sessions:', state.error); }, [state.error]);
+  return {
+    ...state,
+    loadMore: () => list.current.loadMore(),
+    update: (sessionId, changes) => list.current.update(sessionId, changes),
+  };
+}
+
+// Mounted only while the table is shown, so a folded table requests and holds no rows.
+function SessionsPane({ query, onStatusChange, tableProps }) {
+  const list = useSessionList(query);
+
+  const handleStatusChange = (session, status) => {
+    list.update(session.sessionId, { status });
+    onStatusChange(session, status);
+  };
+
+  const handleSummaryEdit = (sessionId, summary) => {
+    fetch(`/api/sessions/${sessionId}/summary`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary })
+    })
+      .then(r => r.json())
+      .then(() => list.update(sessionId, { summary }))
+      .catch(console.error);
+  };
+
   let table;
-  if (loading) {
+  if (list.rows.length > 0) {
+    table = <SessionTable list={list} {...tableProps}
+      onStatusChange={handleStatusChange} onSummaryEdit={handleSummaryEdit} />;
+  } else if (list.loading) {
     table = <div className="loading"><span className="loading-pulse">Loading sessions...</span></div>;
-  } else if (sessions.length === 0) {
-    table = <div className="empty-state">No sessions found</div>;
+  } else if (list.error) {
+    table = <LoadError message="Sessions could not be loaded" onRetry={list.loadMore} />;
   } else {
-    table = <SessionTable sessions={sessions} {...tableProps} />;
+    table = <div className="empty-state">No sessions found</div>;
   }
   return <div className="sessions-pane">{table}</div>;
 }
@@ -1163,15 +1239,13 @@ function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableS
 function App() {
   const [projects, setProjects] = useState([]);
   const [selectedProject, setSelectedProject] = useState(null);
-  const [sessions, setSessions] = useState([]);
   const [stats, setStats] = useState({});
   const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadingSessions, setLoadingSessions] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState(null);
+  const [searchText, setSearchText] = useState(''); // searchQuery, once typing pauses
   const [sortField, setSortField] = useState('firstTimestamp');
   const [sortDir, setSortDir] = useState('desc');
   const [wipFilter, setWipFilter] = useState(false);
@@ -1179,8 +1253,11 @@ function App() {
   const [timeRange, setTimeRange] = useState({ from: null, to: null });
   const [beadsStats, setBeadsStats] = useState(null);
   const [globalBeads, setGlobalBeads] = useState(null);
-  const [localStats, setLocalStats] = useState(null);
-  const [localProjectStats, setLocalProjectStats] = useState(null);
+  // Spend behind $/Bead: null until it arrives for the current selection, NaN if it failed
+  const [spend, setSpend] = useState(null);
+  const [projectSpend, setProjectSpend] = useState(null);
+  const [localSpend, setLocalSpend] = useState(null);
+  const [localProjectSpend, setLocalProjectSpend] = useState(null);
   const [projectStats, setProjectStats] = useState(null);
   const [selectedMachine, setSelectedMachine] = useState(null);
   const [machines, setMachines] = useState([]);
@@ -1204,7 +1281,7 @@ function App() {
     },
   };
 
-  const localMachine = globalBeads?.machine ?? null;
+  const localMachine = stats.localMachine ?? null;
 
   // One query-string builder so every fetch carries the same scope
   const scopeQS = (sep, { project = true, machine = true, range = true } = {}) => {
@@ -1254,11 +1331,10 @@ function App() {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  // Load stats + sessions + chart data when project or time range changes
+  // Load stats + chart data when project or time range changes
   useEffect(() => {
     if (!selectedProject) return;
     let cancelled = false;
-    setLoadingSessions(true);
 
     const load = (url, setter, onError) => {
       fetch(url)
@@ -1267,93 +1343,87 @@ function App() {
         .catch(onError || console.error);
     };
 
-    load(`/api/stats${scopeQS('?', { project: false })}`, setStats);
+    const loadStats = (url, setData, setCost) => load(url,
+      data => { setData(data); setCost(data.totalCost ?? Number.NaN); },
+      err => {
+        console.error(err);
+        if (!cancelled) setCost(Number.NaN);
+      });
+
+    setSpend(null);
+    setProjectSpend(null);
+    setBeadsStats(null);
+    setGlobalBeads(null);
+    loadStats(`/api/stats${scopeQS('?', { project: false })}`, setStats, setSpend);
 
     // Fetch project-scoped, windowed stats for the project view's Rollup + header
     // (currentProject.aggregate is computed once at scan time and ignores the time window)
     setProjectStats(null);
-    if (selectedProject !== '__all__') load(`/api/stats${scopeQS('?')}`, setProjectStats);
-    load(`/api/sessions/all${scopeQS('?')}`, data => { setSessions(data); setLoadingSessions(false); },
-      err => {
-        if (cancelled) return;
-        console.error('Failed to load sessions:', err);
-        setLoadingSessions(false);
-      });
+    if (selectedProject !== '__all__') loadStats(`/api/stats${scopeQS('?')}`, setProjectStats, setProjectSpend);
     load(`/api/usage-stats${scopeQS('?')}`, setUsage);
     load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
     load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
-    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats(null); });
-    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => { if (!cancelled) setGlobalBeads(null); });
+    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats({ error: true }); });
+    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => { if (!cancelled) setGlobalBeads({ error: true }); });
     load('/api/plan-usage', setPlanUsage, () => { if (!cancelled) setPlanUsage(null); });
 
     return () => { cancelled = true; };
   }, [selectedProject, selectedMachine, timeRange.from, timeRange.to]);
 
-  // Local-machine spend: separate effect so its dependency on globalBeads
-  // (resolved after the main effect's /api/beads fetch) doesn't re-run the
-  // fetches above on every mount.
+  // Local-machine spend: separate effect so its dependency on localMachine
+  // (known once the main effect's /api/stats fetch resolves) doesn't re-run
+  // the fetches above.
   useEffect(() => {
     let cancelled = false;
-    const load = (url, setter) => {
-      fetch(url).then(r => r.json()).then(data => { if (!cancelled) setter(data); }).catch(console.error);
+    const load = (url, setCost) => {
+      fetch(url)
+        .then(r => r.json())
+        .then(data => { if (!cancelled) setCost(data.totalCost ?? Number.NaN); })
+        .catch(err => {
+          console.error(err);
+          if (!cancelled) setCost(Number.NaN);
+        });
     };
 
+    setLocalSpend(null);
+    setLocalProjectSpend(null);
     if (localMachine) {
-      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalStats);
-      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { machine: false })}`, setLocalProjectStats);
-    } else { setLocalStats(null); setLocalProjectStats(null); }
+      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalSpend);
+      load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { machine: false })}`, setLocalProjectSpend);
+    }
     return () => { cancelled = true; };
   }, [localMachine, selectedProject, timeRange.from, timeRange.to]);
 
-  // Search
+  // Search once typing pauses; clearing the box takes effect at once
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults(null);
+    const text = searchQuery.trim();
+    if (!text) {
+      setSearchText('');
       return;
     }
-    const timeout = setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(searchQuery)}${scopeQS('&', { project: false })}`)
-        .then(r => r.json())
-        .then(setSearchResults)
-        .catch(console.error);
-    }, 300);
+    const timeout = setTimeout(() => setSearchText(text), 300);
     return () => clearTimeout(timeout);
-  }, [searchQuery, selectedMachine, timeRange.from, timeRange.to]);
+  }, [searchQuery]);
+
+  // The rows the session table asks for. A search covers every project.
+  const sessionsQuery = [
+    scopeQS('', { project: !searchText }),
+    searchText && `q=${encodeURIComponent(searchText)}`,
+    wipFilter && 'status=wip',
+    `sort=${sortField}`,
+    `dir=${sortDir}`,
+  ].filter(Boolean).join('&');
 
   const handleSort = useCallback((field, dir) => {
     setSortField(field);
     setSortDir(dir);
   }, []);
 
-  const handleSummaryEdit = useCallback((sessionId, newSummary) => {
-    fetch(`/api/sessions/${sessionId}/summary`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summary: newSummary })
-    })
-      .then(r => r.json())
-      .then(() => {
-        const updater = prev => prev.map(s =>
-          s.sessionId === sessionId ? { ...s, summary: newSummary } : s
-        );
-        setSessions(updater);
-        setSearchResults(prev => prev ? updater(prev) : prev);
-      })
-      .catch(console.error);
-  }, []);
-
-  const handleStatusChange = useCallback((sessionId, newStatus) => {
-    // Update local session state (both sessions and search results)
-    const updater = prev => prev.map(s =>
-      s.sessionId === sessionId ? { ...s, status: newStatus } : s
-    );
-    setSessions(updater);
-    setSearchResults(prev => prev ? updater(prev) : prev);
-    // Update WIP sessions cache
+  const handleStatusChange = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
     setWipSessions(prev => {
       const next = { ...prev };
-      if (newStatus === 'wip') {
-        next[sessionId] = { status: 'wip', updatedAt: new Date().toISOString() };
+      if (status === 'wip') {
+        next[sessionId] = { status, updatedAt: new Date().toISOString(), projectKey, machine };
       } else {
         delete next[sessionId];
       }
@@ -1361,29 +1431,10 @@ function App() {
     });
   }, []);
 
-  // Count WIP sessions per project from loaded sessions
-  const wipCounts = {};
-  for (const p of projects) {
-    wipCounts[p.key] = 0;
-  }
-  // Count from current project's sessions
-  if (selectedProject) {
-    wipCounts[selectedProject] = sessions.filter(s => s.status === 'wip').length;
-  }
-  // Also count from global WIP data for other projects — requires session->project mapping
-  // For now, the current project count comes from sessions data
-
+  const wipCounts = wipCountsByProject(wipSessions, selectedMachine);
   const totalWipCount = Object.keys(wipSessions).length;
 
   const currentProject = projects.find(p => p.key === selectedProject);
-
-  // Apply WIP filter
-  let displaySessions;
-  if (wipFilter) {
-    displaySessions = (searchResults || sessions).filter(s => s.status === 'wip');
-  } else {
-    displaySessions = searchResults || sessions;
-  }
 
   if (loading) {
     return (
@@ -1395,10 +1446,14 @@ function App() {
 
   const localPaths = Object.fromEntries(projects.map(p => [p.key, p.localPath]));
 
+  const anyBeads = projects.some(p => p.hasBeads);
+  const topBead = beadView({ expected: anyBeads, beads: globalBeads, spend, localSpend, machines });
+
   const tableProps = {
     sortField, sortDir, onSort: handleSort,
-    onStatusChange: handleStatusChange, onSummaryEdit: handleSummaryEdit,
     localMachine, showMachine: machines.length > 0,
+    // Search results span projects, so the folder comes from the row, not the selected project
+    localPathFor: (s) => localPaths[s.projectKey],
   };
 
   let content;
@@ -1407,9 +1462,10 @@ function App() {
       <>
         <ContentHeader title="All Projects" sessionCount={stats.sessionCount}
           totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
-        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject, localPathFor: (s) => localPaths[s.projectKey] }} />}
-        <Rollup aggregate={stats} beads={beadsStats} machines={machines} localSpend={localStats?.totalCost} />
+        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
+        <Rollup aggregate={stats} machines={machines}
+          bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
       </>
     );
   } else if (currentProject) {
@@ -1422,9 +1478,11 @@ function App() {
         <ContentHeader title={currentProject.name}
           sessionCount={projectStats ? projectStats.sessionCount : currentProject.sessionCount}
           totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
-        {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, localPathFor: () => currentProject.localPath }} />}
-        <Rollup aggregate={agg} beads={beadsStats} machines={machines} localSpend={localProjectStats?.totalCost} />
+        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+          tableProps={tableProps} />}
+        <Rollup aggregate={agg} machines={machines}
+          bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
+            spend: projectSpend, localSpend: localProjectSpend, machines })} />
       </>
     );
   } else {
@@ -1435,9 +1493,9 @@ function App() {
     <>
       <TopBar stats={stats} searchQuery={searchQuery} onSearch={(q) => applyFilters(q, wipFilter)}
         wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipCount={totalWipCount}
-        timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} beads={globalBeads}
-        machines={machines} selectedMachine={selectedMachine} onSelectMachine={(m) => { setSearchResults(null); setSelectedMachine(m); }}
-        localSpend={localStats?.totalCost} planUsage={planUsage} />
+        timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} bead={topBead}
+        machines={machines} selectedMachine={selectedMachine} onSelectMachine={setSelectedMachine}
+        planUsage={planUsage} />
       <MirrorWarning duplicates={duplicates} />
       <div className="main-layout">
         <Sidebar

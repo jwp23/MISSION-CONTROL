@@ -68,6 +68,17 @@ describe('groupProjects', () => {
     assert.equal(out[0].localPath, path.join(home, 'workspace', 'app'));
     assert.equal(out[1].localPath, null);
   });
+
+  it('says which projects have a .beads folder', () => {
+    fs.mkdirSync(path.join(home, 'workspace', 'tracked', '.beads'), { recursive: true });
+    const out = groupProjects([
+      sess('1', { key: 'workspace/tracked' }),
+      sess('2', { key: 'workspace/app' }),
+      sess('3', { key: 'workspace/gone' })
+    ], home);
+    assert.deepEqual(Object.fromEntries(out.map((p) => [p.key, p.hasBeads])),
+      { 'workspace/tracked': true, 'workspace/app': false, 'workspace/gone': false });
+  });
 });
 
 describe('machinesSummary', () => {

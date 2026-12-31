@@ -8,6 +8,8 @@ const sessionState = require('./session-state');
 const timerange = require('./timerange');
 const { dailyUsage, usagePoints } = require('./usage-points');
 const beads = require('./beads');
+const { shareRunning } = require('./session-scan');
+const { parsePageQuery, pageRows, PageQueryError } = require('./session-page');
 const planUsage = require('./plan-usage');
 
 const app = express();
@@ -27,7 +29,7 @@ sessionState.load();
 // Initialize pricing with history persistence
 const pricing = require('./pricing');
 pricing.init({});
-pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); }).catch(console.error);
+const firstRefresh = pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); }).catch(console.error);
 pricing.startAutoRefresh();
 
 const sources = require('./sources');
@@ -54,25 +56,27 @@ let localMachine = null;
 
 /** Resolve sources, parse every session (cached), return the flat list. */
 async function loadAllSessions() {
+  await firstRefresh; // a parsed session keeps its cost, so the prices have to be current first
   const { sources: list, localMachine: machine } = sources.resolveSources();
   localMachine = machine;
   await loadHistoryIndexes(list);
   return { sessions: await scanner.discoverSessions(list, historyIndexes), localMachine };
 }
 
+// Every full scan goes through here, so only one runs at a time
+const sessionScan = shareRunning(loadAllSessions);
+
 /** Every endpoint scopes through here so source precedence is applied once. */
 function scoped(sessions, query) {
   return scope.scopedSessions(sessions, query, localMachine);
 }
-
-const cachedSessions = () => Array.from(scanner.sessionCache.values());
 
 // --- API Routes ---
 
 // List all discovered projects with aggregate stats
 app.get('/api/projects', async (req, res) => {
   try {
-    const { sessions } = await loadAllSessions();
+    const { sessions } = await sessionScan.start();
     const inScope = scoped(sessions, { machine: req.query.machine });
     res.json(scope.groupProjects(inScope));
   } catch (err) {
@@ -80,9 +84,14 @@ app.get('/api/projects', async (req, res) => {
   }
 });
 
-/** Session row shape shared by /api/sessions/all. */
+/** The status fields of a session table row. */
+function statusFields(sessionId) {
+  const ss = sessionState.getStatus(sessionId);
+  return { status: ss?.status ?? null, statusNote: ss?.note ?? null };
+}
+
+/** A session as the session table shows it. */
 function sessionRow(s) {
-  const ss = sessionState.getStatus(s.sessionId);
   const summaryOverride = sessionState.getSummary(s.sessionId);
   return {
     sessionId: s.sessionId,
@@ -100,8 +109,7 @@ function sessionRow(s) {
     toolCallCount: s.metrics.toolCallCount,
     subagentCount: s.subagentCount,
     timeSaved: s.timeSaved,
-    status: ss ? ss.status : null,
-    statusNote: ss ? ss.note : null,
+    ...statusFields(s.sessionId),
     machine: s.machine,
     projectKey: s.projectKey,
     projectName: s.projectName,
@@ -109,20 +117,63 @@ function sessionRow(s) {
   };
 }
 
-// All sessions across all projects (lightweight list)
-app.get('/api/sessions/all', async (req, res) => {
+/** The history.jsonl entries of each session id: the first one on each machine that has any. */
+function historyEntries() {
+  const bySession = new Map();
+  for (const index of historyIndexes.values()) {
+    for (const [sessionId, entry] of Object.entries(index)) {
+      if (!bySession.has(sessionId)) bySession.set(sessionId, []);
+      bySession.get(sessionId).push(entry);
+    }
+  }
+  return bySession;
+}
+
+const historyText = (entries) => entries?.map((e) => e.display).join('\n');
+
+/** Rows for sessions that history.jsonl names but no transcript holds. */
+function historyOnlyRows(history, query) {
+  const transcripts = new Set(scanner.cachedSessions().map((s) => s.sessionId));
+  const rows = [];
+  for (const [sessionId, entries] of history) {
+    if (transcripts.has(sessionId)) continue;
+    const [{ display, project, timestamp }] = entries;
+    rows.push({
+      sessionId,
+      summary: sessionState.getSummary(sessionId) ?? display,
+      project,
+      firstTimestamp: timestamp,
+      ...statusFields(sessionId),
+      historyText: historyText(entries)
+    });
+  }
+  return timerange.filterSessions(rows, timerange.parseRange(query));
+}
+
+// One page of sessions, sorted and searched
+app.get('/api/sessions', async (req, res) => {
   try {
-    const inScope = scoped(cachedSessions(), req.query);
-    res.json(inScope.map(sessionRow).sort((a, b) => (b.firstTimestamp || 0) - (a.firstTimestamp || 0)));
+    const page = parsePageQuery(req.query);
+    await sessionScan.settled(); // a running scan has loaded only some of the sessions
+    let rows = scoped(scanner.cachedSessions(), req.query).map(sessionRow);
+    if (page.q) {
+      const history = historyEntries();
+      rows = rows.map((row) => ({ ...row, historyText: historyText(history.get(row.sessionId)) }));
+      // Project, machine and status are unknown for a session without a transcript
+      if (!req.query.project && !req.query.machine && !page.status) {
+        rows = rows.concat(historyOnlyRows(history, req.query));
+      }
+    }
+    res.json(pageRows(rows, page));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err instanceof PageQueryError ? 400 : 500).json({ error: err.message });
   }
 });
 
 // Per-machine totals for the current project and window; [] when single-source
 app.get('/api/machines', (req, res) => {
   try {
-    const inScope = scoped(cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
+    const inScope = scoped(scanner.cachedSessions(), { project: req.query.project, from: req.query.from, to: req.query.to, tz: req.query.tz });
     res.json(scope.machinesSummary(inScope));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -133,7 +184,7 @@ app.get('/api/machines', (req, res) => {
 // Unscoped on purpose — a copied history is a mirror problem, not a view problem.
 app.get('/api/duplicates', (req, res) => {
   try {
-    res.json(scope.duplicateReport(cachedSessions(), localMachine));
+    res.json(scope.duplicateReport(scanner.cachedSessions(), localMachine));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -143,7 +194,7 @@ app.get('/api/duplicates', (req, res) => {
 app.get('/api/sessions/:sessionId', async (req, res) => {
   try {
     // Scoped so the totals agree with the session lists
-    const found = scoped(cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
+    const found = scoped(scanner.cachedSessions(), {}).find(s => s.sessionId === req.params.sessionId);
 
     if (found) {
       // The message ledger is bookkeeping, not part of the response
@@ -157,57 +208,17 @@ app.get('/api/sessions/:sessionId', async (req, res) => {
   }
 });
 
-// Search session descriptions
-app.get('/api/search', async (req, res) => {
-  try {
-    const query = (req.query.q || '').toLowerCase().trim();
-    if (!query) return res.json([]);
-
-    const inScope = scoped(cachedSessions(), req.query);
-    const results = [];
-    for (const session of inScope) {
-      if (session.summary?.toLowerCase().includes(query) ||
-          session.sessionId?.toLowerCase().includes(query) ||
-          session.sessionName?.toLowerCase().includes(query)) {
-        results.push(sessionRow(session));
-      }
-    }
-
-    // Also search history index
-    for (const index of historyIndexes.values()) {
-      for (const [sid, entry] of Object.entries(index)) {
-        if (entry.display.toLowerCase().includes(query) || sid.toLowerCase().includes(query)) {
-          // Avoid duplicates
-          if (!results.some(r => r.sessionId === sid)) {
-            results.push({
-              sessionId: sid,
-              summary: entry.display,
-              project: entry.project,
-              firstTimestamp: entry.timestamp
-            });
-          }
-        }
-      }
-    }
-
-    const range = timerange.parseRange(req.query);
-    const filtered = timerange.filterSessions(results, range);
-    res.json(filtered.slice(0, 50)); // Limit results
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // Global aggregate stats
 app.get('/api/stats', async (req, res) => {
   try {
-    const sessions = scoped(cachedSessions(), req.query);
+    const sessions = scoped(scanner.cachedSessions(), req.query);
     const aggregate = scanner.aggregateSessions(sessions);
     const activeSessions = scanner.getActiveSessions();
 
     res.json({
       ...aggregate,
       activeSessions,
+      localMachine,
       projectCount: new Set(sessions.map(s => s.projectKey)).size,
       multiplier: config.get().timeSaved.multiplier
     });
@@ -221,7 +232,7 @@ app.get('/api/stats', async (req, res) => {
 app.get('/api/usage-stats', async (req, res) => {
   try {
     const timeZone = timerange.toTimeZone(req.query.tz);
-    const daily = dailyUsage(scoped(cachedSessions(), req.query), timeZone);
+    const daily = dailyUsage(scoped(scanner.cachedSessions(), req.query), timeZone);
     res.json({ ...usagePoints(daily, timerange.parseRange(req.query), Date.now(), timeZone), days: daily });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -231,7 +242,7 @@ app.get('/api/usage-stats', async (req, res) => {
 // Monthly stats — aggregate tokens and cost per month
 app.get('/api/monthly-stats', async (req, res) => {
   try {
-    const sessions = scoped(cachedSessions(), req.query);
+    const sessions = scoped(scanner.cachedSessions(), req.query);
     const timeZone = timerange.toTimeZone(req.query.tz);
     const monthlyMap = {}; // 'YYYY-MM' -> { month, cost, tokens, sessions, durationMs }
 
@@ -276,7 +287,7 @@ app.post('/api/restore/:sessionId', async (req, res) => {
     if (!cwd) return res.status(400).json({ error: 'cwd is required' });
 
     // Cowork sessions ran inside the Desktop app's VM; there is no CLI resume for them
-    const session = cachedSessions().find(s => s.sessionId === req.params.sessionId);
+    const session = scanner.cachedSessions().find(s => s.sessionId === req.params.sessionId);
     if (session?.source === 'cowork') {
       return res.status(400).json({ error: 'Cowork sessions cannot be resumed from the dashboard' });
     }
@@ -330,10 +341,16 @@ app.put('/api/sessions/:sessionId/summary', (req, res) => {
   }
 });
 
-app.get('/api/wip', (req, res) => {
+// WIP marks, each with where its session lives so every project can be counted
+app.get('/api/wip', async (req, res) => {
   try {
-    const wip = sessionState.getWipSessions();
-    res.json(wip);
+    await sessionScan.settled(); // until then a session's project can be unknown
+    const sessions = new Map(scoped(scanner.cachedSessions(), {}).map((s) => [s.sessionId, s]));
+    const wip = Object.entries(sessionState.getWipSessions()).map(([sessionId, entry]) => {
+      const session = sessions.get(sessionId);
+      return [sessionId, { ...entry, projectKey: session?.projectKey ?? null, machine: session?.machine ?? null }];
+    });
+    res.json(Object.fromEntries(wip));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -342,17 +359,14 @@ app.get('/api/wip', (req, res) => {
 app.get('/api/beads', async (req, res) => {
   try {
     const range = timerange.parseRange(req.query);
-    const { sessions } = await loadAllSessions();
-    const projects = scope.groupProjects(sessions)
-      .filter((p) => p.localPath && (!req.query.project || p.key === req.query.project))
-      .filter((p) => beads.hasBeads(p.localPath));
-    if (projects.length === 0) return res.json({ hasBeads: false, created: 0, closed: 0, machine: localMachine });
-    let created = 0, closed = 0;
-    for (const p of projects) {
-      const counts = beads.countBeads(await beads.getBeadRecords(p.localPath), range);
-      created += counts.created; closed += counts.closed;
-    }
-    res.json({ hasBeads: true, created, closed, machine: localMachine });
+    // Never scans: the sessions already loaded will do, once any running scan has ended
+    await sessionScan.settled();
+    const projects = scope.groupProjects(scanner.cachedSessions())
+      .filter((p) => p.hasBeads && (!req.query.project || p.key === req.query.project));
+    const results = await Promise.all(projects.map(async (p) => ({ name: p.name, ...await beads.getBeadRecords(p.localPath) })));
+    const { created, closed } = beads.countBeads(results.flatMap((e) => e.records), range);
+    const failed = results.filter((e) => !e.ok).map((e) => e.name);
+    res.json({ hasBeads: projects.length > 0, created, closed, machine: localMachine, failed });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -368,4 +382,5 @@ app.listen(port, '127.0.0.1', () => {
   localMachine = machine;
   console.log(`Sources: ${list.map(s => s.machine ?? 'local').join(', ')}`);
   console.log(`Claude data: ${cfg.claudeDir}`);
+  sessionScan.start().catch((err) => console.error(`Failed to scan sessions at start: ${err.message}`));
 });

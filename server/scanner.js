@@ -106,8 +106,10 @@ function getActiveSessions() {
   return active;
 }
 
-// Cache for parsed sessions
+// Parsed sessions by machine and transcript path: key -> { version, parsed }
 const sessionCache = new Map();
+
+const cachedSessions = () => Array.from(sessionCache.values(), entry => entry.parsed);
 
 /**
  * Merge a subagent's parsed metrics into a parent session object.
@@ -242,8 +244,9 @@ function applyHistorySummary(parsed, historyIndex) {
 /**
  * Parse all sessions for a project (with caching).
  * Subagent files are merged into their parent session's metrics.
+ * The cache key of every session returned is added to visitedKeys.
  */
-async function getProjectSessions(project, historyIndex) {
+async function getProjectSessions(project, historyIndex, visitedKeys = new Set()) {
   const files = listSessionFiles(project.sessionsDir, project.projectsDir);
   const parentFiles = files.filter(f => !f.parentSessionId);
   const subagentsByParent = groupSubagentsByParent(files.filter(f => f.parentSessionId));
@@ -252,11 +255,14 @@ async function getProjectSessions(project, historyIndex) {
 
   for (const file of parentFiles) {
     const subFiles = subagentsByParent[file.id] || [];
-    // Cache key includes parent + all subagent mtimes for invalidation
+    // Version covers parent + all subagent mtimes for invalidation
     const subMtimes = subFiles.map(sf => sf.modified.getTime()).sort().join(',');
-    const cacheKey = `${project.machine ?? ''}:${file.filePath}:${file.modified.getTime()}:${subMtimes}`;
-    if (sessionCache.has(cacheKey)) {
-      sessions.push(sessionCache.get(cacheKey));
+    const version = `${file.modified.getTime()}:${subMtimes}`;
+    const cacheKey = `${project.machine ?? ''}:${file.filePath}`;
+    const cached = sessionCache.get(cacheKey);
+    if (cached?.version === version) {
+      visitedKeys.add(cacheKey);
+      sessions.push(cached.parsed);
       continue;
     }
 
@@ -274,7 +280,8 @@ async function getProjectSessions(project, historyIndex) {
       parsed.encodedPath = project.encodedPath;
       parsed.fileSize = file.size;
       parsed.modified = file.modified;
-      sessionCache.set(cacheKey, parsed);
+      sessionCache.set(cacheKey, { version, parsed });
+      visitedKeys.add(cacheKey);
       sessions.push(parsed);
     } catch (err) {
       console.error(`Error parsing ${file.filePath}: ${err.message}`);
@@ -290,7 +297,7 @@ async function getProjectSessions(project, historyIndex) {
  * holding the title and attached folders. <id> is the first eight characters
  * of that file's sessionId after the local_ prefix.
  */
-async function discoverCoworkSessions(source) {
+async function discoverCoworkSessions(source, visitedKeys) {
   const sessions = [];
   for (const orgDir of coworkOrgDirs(source.projectsDir)) {
     for (const entry of fs.readdirSync(orgDir, { withFileTypes: true })) {
@@ -304,7 +311,7 @@ async function discoverCoworkSessions(source) {
         encodedPath: null,
         sessionsDir: path.join(orgDir, id, '.claude', 'projects', 'session')
       };
-      for (const parsed of await getProjectSessions(project, {})) {
+      for (const parsed of await getProjectSessions(project, {}, visitedKeys)) {
         applyCoworkMeta(parsed, meta);
         sessions.push(parsed);
       }
@@ -359,12 +366,14 @@ function applyCoworkMeta(parsed, meta) {
 /**
  * Parse every session from every source. Sessions carry their machine and
  * cross-machine projectKey; projectName is chosen so collisions stay distinct.
+ * Cached sessions this scan did not return are dropped.
  */
 async function discoverSessions(sources, historyIndexes) {
   const sessions = [];
+  const visitedKeys = new Set();
   for (const source of sources) {
     if (source.kind === 'cowork') {
-      sessions.push(...await discoverCoworkSessions(source));
+      sessions.push(...await discoverCoworkSessions(source, visitedKeys));
       continue;
     }
     if (!fs.existsSync(source.projectsDir)) continue;
@@ -377,8 +386,11 @@ async function discoverSessions(sources, historyIndexes) {
         encodedPath: entry.name,
         sessionsDir: path.join(source.projectsDir, entry.name)
       };
-      sessions.push(...await getProjectSessions(project, historyIndex));
+      sessions.push(...await getProjectSessions(project, historyIndex, visitedKeys));
     }
+  }
+  for (const key of sessionCache.keys()) {
+    if (!visitedKeys.has(key)) sessionCache.delete(key);
   }
   const names = displayNames(new Set(sessions.map(s => s.projectKey)));
   for (const s of sessions) s.projectName = names.get(s.projectKey);
@@ -562,5 +574,6 @@ module.exports = {
   discoverCoworkSessions,
   dedupeBySessionId,
   aggregateSessions,
-  sessionCache
+  sessionCache,
+  cachedSessions
 };

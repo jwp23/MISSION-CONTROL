@@ -385,6 +385,40 @@ body {
   background: var(--bg-tertiary);
 }
 
+/* What follows the last loaded row */
+.session-list-end {
+  height: 1px;
+}
+
+.session-list-loading,
+.session-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.session-load-error {
+  color: var(--red);
+}
+
+.session-load-error button {
+  background: none;
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.session-load-error button:hover {
+  border-color: var(--blue);
+}
+
 /* Column widths — summary gets remaining space */
 .session-table .col-status,
 .session-table th.col-status { width: 24px; }
@@ -1086,6 +1120,17 @@ body {
 @keyframes pulse {
   0%, 100% { opacity: 0.4; }
   50% { opacity: 1; }
+}
+
+/* Holds its place so the mark, the dash and the number take the same room */
+.bead-number {
+  display: inline-block;
+  min-width: 6ch;
+}
+
+/* The collapsed line is running text: no held space between its parts */
+.rollup-digest .bead-number {
+  min-width: 0;
 }
 
 /* Empty State */

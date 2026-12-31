@@ -143,6 +143,25 @@ describe('init and refresh', () => {
       log.mock.restore();
     }
   });
+  it('gives up on a stalled response and keeps history', async () => {
+    const http = require('node:http');
+    const { once } = require('node:events');
+    // Sends the start of a body and never the rest
+    const stalled = http.createServer((req, res) => res.write('{')).listen(0, '127.0.0.1');
+    await once(stalled, 'listening');
+    const stalledFetch = (url, options) => fetch(`http://127.0.0.1:${stalled.address().port}`, options);
+    const entries = getHistory().entries.length;
+    const log = mock.method(console, 'log', () => {});
+    try {
+      assert.equal(await refresh(stalledFetch, 100), false);
+      assert.deepEqual(log.mock.calls.map(c => c.arguments), [['pricing: using last known prices (The operation was aborted due to timeout)']]);
+      assert.equal(getHistory().entries.length, entries);
+    } finally {
+      log.mock.restore();
+      stalled.closeAllConnections();
+      stalled.close();
+    }
+  });
   it('re-seeds and does not throw when the history file is corrupt', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-corrupt-'));
     const seedPath = path.join(dir, 'seed.json');

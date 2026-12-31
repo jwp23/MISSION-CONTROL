@@ -1,6 +1,6 @@
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -34,17 +34,75 @@ async function getJson(port, urlPath) {
   return response.json();
 }
 
-/** One session of 10 tokens, started on `date` at `time` UTC. */
-function writeSession(claudeDir, date, time = '12:00:00') {
+/** One session of 10 tokens on `model`, started on `date` at `time` UTC. */
+function writeSession(claudeDir, date, { time = '12:00:00', model = 'claude-opus-5' } = {}) {
   const dir = path.join(claudeDir, 'projects', '-tmp-usage');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${date}.jsonl`), JSON.stringify({
     type: 'assistant', sessionId: date, timestamp: `${date}T${time}Z`, requestId: `req-${date}`,
     message: {
-      id: `msg-${date}`, model: 'claude-opus-5', content: [{ type: 'text', text: 'done' }],
+      id: `msg-${date}`, model, content: [{ type: 'text', text: 'done' }],
       usage: { input_tokens: 4, output_tokens: 6 }
     }
   }));
+}
+
+/** A scratch copy of the server, so it reads a throwaway config.json and writes nothing into the repo. */
+async function scratchServer() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-server-'));
+  fs.cpSync(path.join(REPO, 'server'), path.join(root, 'server'), { recursive: true });
+  fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
+  const port = await freePort();
+  fs.writeFileSync(path.join(root, 'config.json'),
+    JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+  // Preloaded into the server, so its price refresh stays off the network
+  fs.writeFileSync(path.join(root, 'no-network.js'),
+    "global.fetch = async () => { throw new Error('no network in tests'); };\n");
+  return { root, port };
+}
+
+// What the server logs once its price refresh has found that there is no network
+const NO_PRICES = /^pricing: using last known prices \(no network in tests\)$/m;
+
+/** Runs the real entry point of a scratch copy; resolves once it is listening and has logged `expected`. */
+async function startServer(root, { env = {}, stderr = 'inherit', expected = [NO_PRICES] } = {}) {
+  const server = spawn(process.execPath, ['--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')], {
+    env: { ...process.env, HOME: root, ...env },
+    stdio: ['ignore', 'pipe', stderr]
+  });
+  let output = '';
+  await new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      server.kill();
+      reject(new Error(`server did not start as expected: ${output}`));
+    }, 5000);
+    server.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (![/running at/, ...expected].every((line) => line.test(output))) return;
+      clearTimeout(deadline);
+      resolve();
+    });
+    server.on('exit', (code) => {
+      clearTimeout(deadline);
+      reject(new Error(`server exited with ${code}`));
+    });
+  });
+  return server;
+}
+
+async function stopServer(server) {
+  // exitCode stays null for a server ended by a signal
+  if (server?.exitCode === null && server.signalCode === null) {
+    server.kill();
+    await once(server, 'close');
+  }
+}
+
+async function putJson(port, urlPath, body) {
+  const response = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  return response.json();
 }
 
 async function statusFor(hostHeader, port, urlPath) {
@@ -57,35 +115,32 @@ async function statusFor(hostHeader, port, urlPath) {
 describe('dashboard server', () => {
   let root, server, port;
 
-  // Runs the real entry point from a scratch copy, so it reads a throwaway
-  // config.json and writes nothing into the repo.
   before(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-server-'));
-    fs.cpSync(path.join(REPO, 'server'), path.join(root, 'server'), { recursive: true });
-    fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(root, 'node_modules'));
-    port = await freePort();
-    fs.writeFileSync(path.join(root, 'config.json'),
-      JSON.stringify({ port, claudeDir: path.join(root, '.claude'), timeSaved: { multiplier: 8 } }));
+    ({ root, port } = await scratchServer());
 
     for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
-    writeSession(path.join(root, '.claude'), '2026-08-01', '02:00:00'); // July 31 in the Americas
+    writeSession(path.join(root, '.claude'), '2026-08-01', { time: '02:00:00' }); // July 31 in the Americas
+    fs.writeFileSync(path.join(root, '.claude', 'history.jsonl'), [
+      { sessionId: '2026-07-01', display: 'walrus migration', timestamp: Date.parse('2026-07-01T12:00:00Z'), project: '/tmp/usage' },
+      { sessionId: 'history-only', display: 'walrus notes', timestamp: Date.parse('2026-03-01T12:00:00Z'), project: '/tmp/gone' }
+    ].map((entry) => JSON.stringify(entry)).join('\n'));
 
-    server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
-      env: { ...process.env, HOME: root },
-      stdio: ['ignore', 'pipe', 'inherit']
-    });
-    await new Promise((resolve, reject) => {
-      server.stdout.on('data', (chunk) => { if (chunk.includes('running at')) resolve(); });
-      server.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
-    });
+    server = await startServer(root);
   });
 
   after(async () => {
-    if (server?.exitCode === null) {
-      server.kill();
-      await once(server, 'exit');
-    }
+    await stopServer(server);
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // Stays ahead of the tests that request /api/projects, which scans too
+  it('has sessions without /api/projects being requested', async () => {
+    const { rows } = await getJson(port, '/api/sessions');
+    assert.deepEqual(rows.map((s) => s.sessionId).sort(), ['2026-01-05', '2026-01-06', '2026-07-01', '2026-08-01']);
+  });
+
+  it('names the local machine in the stats, null without a mirror', async () => {
+    assert.equal((await getJson(port, '/api/stats')).localMachine, null);
   });
 
   it('accepts connections on 127.0.0.1', async () => {
@@ -133,6 +188,21 @@ describe('dashboard server', () => {
     assert.deepEqual(days.map((d) => [d.date, d.tokens]), [['2026-01-05', 10], ['2026-01-06', 10], ['2026-07-01', 10], ['2026-08-01', 10]]);
   });
 
+  it('lists a session with its edited summary through every status change', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    const listed = async () => {
+      const row = (await getJson(port, '/api/sessions')).rows.find((s) => s.sessionId === '2026-01-05');
+      return [row.summary, row.status, row.statusNote];
+    };
+
+    await putJson(port, '/api/sessions/2026-01-05/summary', { summary: 'Edited' });
+    assert.deepEqual(await listed(), ['Edited', null, null]);
+    await putJson(port, '/api/sessions/2026-01-05/status', { status: 'wip', note: 'n' });
+    assert.deepEqual(await listed(), ['Edited', 'wip', 'n']);
+    await putJson(port, '/api/sessions/2026-01-05/status', { status: null });
+    assert.deepEqual(await listed(), ['Edited', null, null]);
+  });
+
   it('dates usage, months and ranges in the time zone the browser sends', async () => {
     await getJson(port, '/api/projects'); // reads the sessions
     const tz = 'tz=America%2FLos_Angeles';
@@ -142,8 +212,213 @@ describe('dashboard server', () => {
     const months = await getJson(port, `/api/monthly-stats?${tz}`);
     assert.deepEqual(months.map((m) => [m.month, m.sessions]), [['2026-01', 2], ['2026-07', 2]]);
     const july = `from=2026-07-31&to=2026-07-31&${tz}`;
-    assert.deepEqual((await getJson(port, `/api/sessions/all?${july}`)).map((s) => s.sessionId), ['2026-08-01']);
+    assert.deepEqual((await getJson(port, `/api/sessions?${july}`)).rows.map((s) => s.sessionId), ['2026-08-01']);
     assert.equal((await getJson(port, `/api/stats?${july}`)).sessionCount, 1);
     assert.deepEqual((await getJson(port, `/api/usage-stats?${july}`)).days.map((d) => d.date), ['2026-07-31']);
+  });
+
+  const pageOf = async (query) => {
+    const { total, rows } = await getJson(port, `/api/sessions?${query}`);
+    return [total, rows.map((r) => r.sessionId)];
+  };
+
+  it('pages sessions, newest first', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    assert.deepEqual(await pageOf('limit=3'), [4, ['2026-08-01', '2026-07-01', '2026-01-06']]);
+    assert.deepEqual(await pageOf('limit=3&offset=3'), [4, ['2026-01-05']]);
+    assert.deepEqual(await pageOf('dir=asc&limit=1'), [4, ['2026-01-05']]);
+    assert.deepEqual(await pageOf('from=2026-01-01&to=2026-01-31'), [2, ['2026-01-06', '2026-01-05']]);
+  });
+
+  it('no longer serves the unpaged session lists', async () => {
+    for (const urlPath of ['/api/sessions/all', '/api/search?q=walrus']) {
+      assert.equal(await statusFor(`127.0.0.1:${port}`, port, urlPath), 404, urlPath);
+    }
+  });
+
+  it('answers a bad parameter with 400 and names it', async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/sessions?sort=nope`);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /sort/);
+  });
+
+  it('matches q on the edited summary and on the history text behind it', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/2026-07-01/summary', { summary: 'Retitled narwhal' });
+
+    const { rows } = await getJson(port, '/api/sessions?q=NARWHAL');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.summary]), [['2026-07-01', 'Retitled narwhal']]);
+    assert.deepEqual(await pageOf('q=walrus+migration'), [1, ['2026-07-01']]);
+  });
+
+  it('includes history-only sessions for q, but not under a project, machine or status filter', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    assert.deepEqual(await pageOf('q=walrus'), [2, ['2026-07-01', 'history-only']]);
+    assert.deepEqual((await getJson(port, '/api/sessions?q=walrus+notes')).rows, [{
+      sessionId: 'history-only', summary: 'walrus notes', project: '/tmp/gone',
+      firstTimestamp: Date.parse('2026-03-01T12:00:00Z'), status: null, statusNote: null
+    }]);
+    assert.deepEqual(await pageOf('q=walrus+notes&from=2026-03-01&to=2026-03-01'), [1, ['history-only']]);
+    assert.deepEqual(await pageOf('q=walrus+notes&from=2026-04-01'), [0, []]);
+    assert.deepEqual(await pageOf('q=walrus&project=(temp)'), [1, ['2026-07-01']]);
+    assert.deepEqual(await pageOf('q=walrus&machine=elsewhere'), [0, []]);
+    assert.deepEqual(await pageOf('q=walrus&status=wip'), [0, []]);
+    assert.equal((await pageOf(''))[0], 4);
+  });
+
+  it('shows and matches the edited summary of a history-only session', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/history-only/summary', { summary: 'Kept ibex' });
+    const { rows } = await getJson(port, '/api/sessions?q=ibex');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.summary]), [['history-only', 'Kept ibex']]);
+    await putJson(port, '/api/sessions/history-only/summary', { summary: 'walrus notes' });
+  });
+
+  it('shows the status of a history-only session', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/history-only/status', { status: 'wip', note: 'n' });
+    const { rows } = await getJson(port, '/api/sessions?q=walrus+notes');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.status, r.statusNote]), [['history-only', 'wip', 'n']]);
+    await putJson(port, '/api/sessions/history-only/status', { status: null });
+  });
+
+  it('says where each WIP session lives, null when the session is unknown', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/2026-01-06/status', { status: 'wip', note: 'n' });
+    await putJson(port, '/api/sessions/no-such-session/status', { status: 'wip' });
+
+    const wip = await getJson(port, '/api/wip');
+    const where = (id) => [wip[id].note, wip[id].projectKey, wip[id].machine];
+    assert.deepEqual(where('2026-01-06'), ['n', '(temp)', null]);
+    assert.deepEqual(where('no-such-session'), ['', null, null]);
+    assert.deepEqual(await pageOf('status=wip'), [1, ['2026-01-06']]);
+
+    for (const id of ['2026-01-06', 'no-such-session']) {
+      await putJson(port, `/api/sessions/${id}/status`, { status: null });
+    }
+  });
+});
+
+describe('during the scan at server start', () => {
+  let root, server, port, historyPath;
+
+  // The scan reads history.jsonl first, and a pipe keeps it waiting until something is written
+  before(async () => {
+    ({ root, port } = await scratchServer());
+    writeSession(path.join(root, '.claude'), '2026-01-05');
+    fs.writeFileSync(path.join(root, 'session-state.json'),
+      JSON.stringify({ sessions: { '2026-01-05': { status: 'wip', note: '' } } }));
+    historyPath = path.join(root, '.claude', 'history.jsonl');
+    execFileSync('mkfifo', [historyPath]);
+    server = await startServer(root);
+  });
+
+  after(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('answers for sessions and WIP marks once the scan has ended', async () => {
+    let answered = 0;
+    const answers = Promise.all(['/api/sessions', '/api/wip'].map(async (urlPath) => {
+      const answer = await getJson(port, urlPath);
+      answered++;
+      return answer;
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(answered, 0, 'answered during the scan');
+
+    fs.writeFileSync(historyPath, '\n', { flag: 'r+' }); // r+ does not wait for a reader
+    const [page, wip] = await answers;
+    assert.deepEqual([page.total, page.rows.map((r) => r.sessionId)], [1, ['2026-01-05']]);
+    assert.equal(wip['2026-01-05'].projectKey, '(temp)');
+  });
+});
+
+describe('while the prices are being fetched at server start', () => {
+  let root, server, port, pricesPath, stderr;
+
+  // The fetch reads a pipe, which keeps it waiting until something is written
+  before(async () => {
+    ({ root, port } = await scratchServer());
+    writeSession(path.join(root, '.claude'), '2026-01-05', { model: 'claude-newcomer-1' });
+    pricesPath = path.join(root, 'litellm-prices');
+    execFileSync('mkfifo', [pricesPath]);
+    fs.writeFileSync(path.join(root, 'no-network.js'), `global.fetch = async () => {
+      const prices = await require('node:fs').promises.readFile(${JSON.stringify(pricesPath)}, 'utf8');
+      return { ok: true, json: async () => JSON.parse(prices) };
+    };\n`);
+    server = await startServer(root, { stderr: 'pipe', expected: [] });
+    stderr = '';
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  });
+
+  after(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('costs sessions at the fetched prices', async () => {
+    const answer = getJson(port, '/api/sessions');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    fs.writeFileSync(pricesPath, JSON.stringify({
+      'claude-newcomer-1': { litellm_provider: 'anthropic', input_cost_per_token: 1, output_cost_per_token: 2 }
+    }), { flag: 'r+' }); // r+ does not wait for a reader
+
+    const { rows } = await answer;
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.totalCost]), [['2026-01-05', 16]]);
+    await stopServer(server);
+    assert.equal(stderr, '');
+  });
+});
+
+describe('bead counts', () => {
+  let root, server, port, stderr;
+
+  /** A server with one project at work/demo, whose `bd` is the given shell script. */
+  async function startWithBd(script) {
+    ({ root, port } = await scratchServer());
+    const dir = path.join(root, '.claude', 'projects', '-home-tester-work-demo');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'demo.jsonl'), JSON.stringify({
+      type: 'user', sessionId: 'demo', cwd: '/home/tester/work/demo', timestamp: '2026-04-01T12:00:00Z',
+      message: { role: 'user', content: 'count the beads' }
+    }));
+    fs.mkdirSync(path.join(root, 'work', 'demo', '.beads'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'bin'));
+    fs.writeFileSync(path.join(root, 'bin', 'bd'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+
+    server = await startServer(root, {
+      env: { PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` },
+      stderr: 'pipe'
+    });
+    stderr = '';
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  }
+
+  afterEach(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('counts the beads of a project and marks it in the project list', async () => {
+    await startWithBd(`echo '{"created_at":"2026-04-01T00:00:00Z","closed_at":"2026-04-02T00:00:00Z"}'
+echo '{"created_at":"2026-04-03T00:00:00Z"}'`);
+
+    assert.deepEqual(await getJson(port, '/api/beads'),
+      { hasBeads: true, created: 2, closed: 1, machine: null, failed: [] });
+    const [project] = await getJson(port, '/api/projects');
+    assert.equal(project.hasBeads, true);
+    await stopServer(server);
+    assert.equal(stderr, '');
+  });
+
+  it('names a project whose export failed', async () => {
+    await startWithBd('exit 1');
+
+    assert.deepEqual(await getJson(port, '/api/beads'),
+      { hasBeads: true, created: 0, closed: 0, machine: null, failed: ['demo'] });
+    await stopServer(server);
+    assert.match(stderr, /^\[beads\] bd export failed for .*work\/demo: Command failed/);
   });
 });

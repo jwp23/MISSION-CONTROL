@@ -145,8 +145,8 @@ of that chain.
 | Route | Change |
 |-------|--------|
 | `GET /api/projects` | Runs discovery, groups by `projectKey`. Returns `{ key, name, sessionCount, aggregate, localPath }`. Accepts `?machine=`. |
-| `GET /api/projects/:encodedPath/sessions` | Removed. The frontend uses `/api/sessions/all?project=`. |
-| `GET /api/sessions/all`, `/api/stats`, `/api/usage-stats`, `/api/monthly-stats`, `/api/search` | Use `scopedSessions`. Rows gain `machine`, `projectKey`; `encodedPath`, `projectPath` are dropped. `projectCount` is distinct keys in scope. |
+| `GET /api/projects/:encodedPath/sessions` | Removed. The frontend uses `/api/sessions?project=`. |
+| `GET /api/sessions`, `/api/stats`, `/api/usage-stats`, `/api/monthly-stats` | Use `scopedSessions`. Rows gain `machine`, `projectKey`; `encodedPath`, `projectPath` are dropped. `projectCount` is distinct keys in scope. |
 | `GET /api/machines` | New. `[{ machine, sessionCount, aggregate }]` for the current project and range. `[]` with a single unnamed source. |
 | `GET /api/beads` | Matches `?project=` via `localPath`. Response gains `machine: localMachine()`. |
 | `POST /api/restore/:id` | Returns 400 `Cowork sessions cannot be resumed from the dashboard` when the cached session's `source` is `cowork`. |
@@ -163,7 +163,8 @@ shim for the old parameter.
   scope state. One `scopeQS()` builds the query string for every fetch.
 - **Machine picker**: a `<select>` in the top bar, "All machines" plus each
   entry from `/api/machines`. Rendered only when that list is non-empty.
-  Changing it clears search results and refetches everything.
+  Changing it refetches everything; the session table, searched or not,
+  starts again from its first page (see `session-index.md`).
 - **Sidebar**: keyed on `p.key`, shows `p.name`, refetches with `?machine=`.
   The active dot compares against `p.localPath`.
 - **Session table**: a `Machine` column (prio 3, collapses first) when

@@ -55,8 +55,8 @@ describe('getBeadRecords', () => {
     console.warn = (...args) => warnCalls.push(args.join(' '));
     try {
       const runner = async () => ({ err: new Error('boom'), stdout: '' });
-      const records = await getBeadRecords('/some/project', { now: () => 1000, runner });
-      assert.deepEqual(records, []);
+      const result = await getBeadRecords('/some/project', { now: () => 1000, runner });
+      assert.deepEqual(result, { records: [], ok: false });
       assert.equal(warnCalls.length, 1);
       assert.match(warnCalls[0], /\/some\/project/);
       assert.match(warnCalls[0], /boom/);
@@ -99,10 +99,71 @@ describe('getBeadRecords', () => {
 
     const first = await getBeadRecords('/ok/project', { now: clock, runner });
     assert.equal(calls, 1);
-    assert.equal(first.length, 1);
+    assert.equal(first.records.length, 1);
+    assert.equal(first.ok, true);
 
     now = 30_000; // well past the 5s error TTL, still within the 60s success TTL
     await getBeadRecords('/ok/project', { now: clock, runner });
     assert.equal(calls, 1);
+  });
+
+  it('shares one export between simultaneous requests for a project', async () => {
+    let calls = 0;
+    const runner = async () => { calls++; return { err: null, stdout: '{"created_at":"2026-01-01T00:00:00Z"}\n' }; };
+
+    const [first, second] = await Promise.all([
+      getBeadRecords('/shared/project', { runner }),
+      getBeadRecords('/shared/project', { runner })
+    ]);
+
+    assert.equal(calls, 1);
+    assert.equal(first.records.length, 1);
+    assert.deepEqual(second, first);
+  });
+
+  it('runs at most four exports at once', async () => {
+    let running = 0, highest = 0;
+    const held = [];
+    const runner = () => new Promise((resolve) => {
+      highest = Math.max(highest, ++running);
+      held.push(() => { running--; resolve({ err: null, stdout: '' }); });
+    });
+    let finished = 0;
+    const all = Array.from({ length: 10 }, (_, i) =>
+      getBeadRecords(`/limit/project-${i}`, { runner }).then(() => { finished++; }));
+
+    for (let turn = 0; turn < 100 && finished < 10; turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      held.shift()?.();
+    }
+
+    assert.equal(highest, 4);
+    assert.equal(finished, 10);
+    await all;
+  });
+
+  it('treats a missing database as no beads', async () => {
+    const originalWarn = console.warn;
+    const warnCalls = [];
+    console.warn = (...args) => warnCalls.push(args.join(' '));
+    try {
+      let calls = 0, now = 0;
+      const runner = async () => {
+        calls++;
+        return { err: new Error('Command failed: bd export -\nError: no beads database found\n'), stdout: '' };
+      };
+      const get = () => getBeadRecords('/no-db/project', { now: () => now, runner });
+
+      assert.deepEqual(await get(), { records: [], ok: true });
+      now = 59_000;
+      assert.deepEqual(await get(), { records: [], ok: true });
+      assert.equal(calls, 1);
+      now = 61_000;
+      await get();
+      assert.equal(calls, 2);
+      assert.deepEqual(warnCalls, []);
+    } finally {
+      console.warn = originalWarn;
+    }
   });
 });
