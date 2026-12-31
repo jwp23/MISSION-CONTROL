@@ -186,10 +186,10 @@ async function updateFiles(db, listings, { fingerprint, parseOptions }) {
   await writeAll(db, changes, fingerprint);
 
   let lastWrite = performance.now();
-  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, crashed }) => {
+  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed }) => {
     if (error !== undefined) logUnreadable(filePath, error);
-    // The file may not be at fault, so it stays out of date and is read again next time
-    if (crashed) return;
+    // What the file holds may be fine, so it stays out of date and is read again next time
+    if (unread || crashed) return;
     const listing = toRead.get(filePath);
     changes.push({ mainPath: listing.parentPath ?? filePath, write: () => storeReadable(db, listing, facts) });
     if (changes.length >= BATCH_FILES || performance.now() - lastWrite >= BATCH_MS) {

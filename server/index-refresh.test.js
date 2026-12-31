@@ -600,7 +600,9 @@ describe('transcripts that cannot be read', () => {
   it('are logged once, skipped, and read again when they change', async () => {
     const a = session('a', [user('a', 0), reply('m1', 1)]);
     const b = session('b', [user('b', 0), reply('m2', 1)]);
-    fs.chmodSync(a, 0);
+    const text = fs.readFileSync(a, 'utf8');
+    write(a, [null]);
+    fs.appendFileSync(a, ' '.repeat(100)); // large enough to be listed
 
     const index = await builtIndex();
     assert.equal((await refresh(index)).parsed, 0);
@@ -608,12 +610,49 @@ describe('transcripts that cannot be read', () => {
     assert.equal(rowOf(index, a), undefined);
     assert.equal(rowOf(index, b).output, 100);
     assert.equal(logged().length, 1);
-    assert.match(logged()[0], /a\.jsonl.*EACCES/);
+    assert.match(logged()[0], /a\.jsonl.*null/);
 
-    fs.chmodSync(a, 0o600);
+    fs.writeFileSync(a, text);
     appendLine(a, reply('m3', 2));
     assert.equal((await refresh(index)).parsed, 1);
     assert.equal(rowOf(index, a).output, 200);
+    await assertLikeNewBuild(index);
+  });
+
+  it('are tried again at every refresh while they cannot be opened, keeping what was known', async () => {
+    const [a, b] = ['a', 'b'].map((id) => session(id, [user(id, 0), reply(`m-${id}`, 1)]));
+    fs.chmodSync(a, 0);
+    const index = await builtIndex();
+    assert.deepEqual([rowOf(index, a), rowOf(index, b).output], [undefined, 100]);
+
+    appendLine(b, reply('m3', 2));
+    fs.chmodSync(b, 0);
+    assert.equal((await refresh(index)).parsed, 2);
+    assert.deepEqual([rowOf(index, a), rowOf(index, b).output], [undefined, 100]);
+    assert.equal(logged().length, 3);
+    for (const line of logged()) assert.match(line, /[ab]\.jsonl.*EACCES/);
+
+    for (const file of [a, b]) fs.chmodSync(file, 0o600);
+    assert.equal((await refresh(index)).parsed, 2);
+    assert.deepEqual([a, b].map((file) => rowOf(index, file).output), [100, 200]);
+    await assertLikeNewBuild(index);
+  });
+
+  it('come back with a source that vanished after it was listed', async () => {
+    const files = Array.from({ length: 25 }, (_, i) => session(`s${i}`, [user(`s${i}`, 0), reply(`m${i}`, 1)]));
+    const index = openAt();
+    const workerScript = beside('late-worker.js'); // starts once the files are listed
+    fs.writeFileSync(workerScript, `
+      require('node:fs').renameSync(${JSON.stringify(machineDir(LOCAL))}, ${JSON.stringify(beside('away'))});
+      require(${JSON.stringify(path.join(__dirname, 'parse-worker.js'))});
+    `);
+
+    await refresh(index, { parseOptions: { workers: 1, workerScript } });
+    assert.deepEqual(files.map((file) => rowOf(index, file)), Array(25).fill(undefined));
+    assert.equal(logged().length, 25);
+
+    fs.renameSync(beside('away'), machineDir(LOCAL));
+    assert.equal((await refresh(index)).parsed, 25);
     await assertLikeNewBuild(index);
   });
 

@@ -94,6 +94,20 @@ describe('parseFiles', () => {
     assertParsed(calls.filter(([file]) => file !== missing));
   });
 
+  for (const [where, count] of [['calling thread', 3], ['workers', 30]]) {
+    it(`tells a file that could not be read from one that could not be parsed on the ${where}`, async () => {
+      const missing = path.join(dir, 'missing.jsonl');
+      const malformed = path.join(dir, 'malformed.jsonl');
+      fs.writeFileSync(malformed, 'null\n');
+
+      const results = new Map(await collect([...files.slice(0, count), missing, malformed], { workers: 2 }));
+
+      assert.equal(results.get(missing).unread, true);
+      assert.match(results.get(malformed).error, /null/);
+      assert.equal(results.get(malformed).unread, undefined);
+    });
+  }
+
   it('takes no other message of a worker for a result', async () => {
     // node --watch has every worker post which modules it loads
     const workerScript = path.join(dir, 'watched-worker.js');

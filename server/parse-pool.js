@@ -14,7 +14,8 @@ async function readResult(filePath) {
   try {
     return { facts: await readTranscript(filePath) };
   } catch (err) {
-    return { error: err.message };
+    // Only errors of the file system name a system call
+    return err.syscall ? { error: err.message, unread: true } : { error: err.message };
   }
 }
 
@@ -85,8 +86,9 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
 
 /**
  * Read transcripts, calling onResult(path, { facts } | { error }) once per path
- * as each finishes. An error has `crashed: true` when the worker died, which
- * need not be the file's fault. Resolves when all are reported and every worker
+ * as each finishes. An error has `unread: true` when the file could not be
+ * opened or read, and `crashed: true` when the worker died; neither need be the
+ * fault of what the file holds. Resolves when all are reported and every worker
  * has exited; rejects if onResult throws. workerScript is replaceable so tests
  * can make a worker die.
  */
