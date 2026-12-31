@@ -28,11 +28,9 @@ function calculateMessageCost(usage, model, timestampMs) {
 }
 
 /**
- * Calculate time saved based on session duration and configured multiplier
+ * Calculate time saved based on session duration and a multiplier, by default the configured one
  */
-function calculateTimeSaved(durationMs) {
-  const cfg = config.get();
-  const multiplier = cfg.timeSaved.multiplier;
+function calculateTimeSaved(durationMs, multiplier = config.get().timeSaved.multiplier) {
   const estimatedManualMs = durationMs * multiplier;
   return {
     sessionDurationMs: durationMs,

@@ -74,4 +74,4 @@ function pageRows(rows, { q, status, sort, dir, offset, limit }) {
   };
 }
 
-module.exports = { parsePageQuery, pageRows, PageQueryError, SORT_FIELDS };
+module.exports = { parsePageQuery, pageRows, PageQueryError, SORT_FIELDS, textOrder };
