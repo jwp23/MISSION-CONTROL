@@ -11,6 +11,9 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Changed
 
+- **BREAKING:** `/api/sessions/all` and `/api/search` are replaced by `GET /api/sessions`, which sorts, searches, filters and pages on the server. The session table loads 100 rows at a time; search is no longer cut off at 50 results.
+- Bead counts are gathered for four projects at once, with a loading mark until they arrive; a failed export shows `—` with the project's name instead of a short total. Sessions are scanned at server start.
+- WIP counts in the sidebar cover every project.
 - **BREAKING:** `scanPath` is removed from `config.json`. Projects are discovered from session transcripts, not by scanning a directory; every session under `~/.claude/projects` now counts, including worktrees and sessions outside the old `scanPath`. Totals will rise on upgrade. A leftover `scanPath` key is ignored.
 
 ### Added
@@ -21,6 +24,9 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Fixed
 
+- LAUNCH on a search result uses that session's own project folder.
+- Marking or clearing WIP no longer erases an edited summary.
+- The server no longer keeps old versions of changed transcripts in memory.
 - One-hour prompt-cache writes were billed at the five-minute rate, undercounting every session that used the one-hour TTL (all Cowork sessions and hundreds of Claude Code ones). Cache writes are now split by TTL from `usage.cache_creation`; one-hour tokens bill at 2× base input. Totals rise on upgrade.
 - Cross-machine duplicate sessions are surfaced instead of silently dropped (MISSION-CONTROL-5ha). Precedence is now decided once per source — this machine first, then the machine with the most recent session, then by name — so a copied transcript history no longer wins ties and misattributes another machine's spend. A banner names the machine holding the copy and points at the agent-downlink mirror; `GET /api/duplicates` exposes the same report.
 - SonarQube quality gate cleanup for multi-machine sources (PR #6): 3× S8476 same-origin percent-encoded client URLs in `public/app.js`, 1× S5145 log message built from `agent-downlink` config content read from the local filesystem (same trust boundary as the process) — all Accepted-with-rationale in SonarCloud, consistent with the PR #4 precedent below.
