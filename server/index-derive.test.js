@@ -387,6 +387,21 @@ describe('sessions derived from the index equal those of the in-memory path', ()
     assert.equal((await checkedSessions())[a].primaryModel, OPUS);
   });
 
+  it('when two models are level and a dropped copy has usage that the kept one lacks', async () => {
+    const kept = reply('m1', 1, { model: OPUS, usage: null });
+    const dropped = reply('m1', 1, { model: OPUS });
+    const a = session('a', [user('a', 0), kept]);
+    subagent(a, 'agent-1', [user('a', 1), dropped, reply('m2', 2), reply('m3', 3, { model: OPUS })]);
+    const b = session('b', [user('b', 0), { ...kept, requestId: 'b' }]);
+    subagent(b, 'agent-1', [user('b', 1), { ...dropped, requestId: 'b' }, reply('m4', 2)], 2);
+    subagent(b, 'agent-2', [user('b', 1), reply('m5', 3, { model: OPUS })], 1);
+
+    const rows = await checkedSessions();
+
+    // A dropped copy sets the order only among models its own file adds tokens for
+    assert.deepEqual([a, b].map((file) => rows[file].primaryModel), [OPUS, SONNET]);
+  });
+
   it('for a resumed session: the one that started first counts the message', async () => {
     const copied = reply('m1', 1, { tools: 3, model: OPUS, output: 900 });
     const first = session('a', [user('a', 0), copied]);

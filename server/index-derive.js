@@ -223,30 +223,40 @@ function messageFromRow(row, fromSubagent) {
   };
 }
 
-/** Totals over a session's files, main one first, and the messages they hold by key. */
+/**
+ * Totals over a session's files, main one first, the messages they hold by key,
+ * and the models with tokens in the order scanner.js meets them: file by file,
+ * and within a file by first use, which a message dropped as a repeat can be.
+ */
 function tallySession(files, readMessages) {
   const metrics = {
     totalInputTokens: 0, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalCost: 0,
     turnCount: 0, toolCallCount: 0, messageCount: 0, tokensByModel: {}, subagentTokensByModel: {}
   };
   const messages = new Map();
+  const modelOrder = new Set();
   for (const file of files) {
     metrics.messageCount += file.user_messages;
+    const usedInFile = new Set();
     for (const row of readMessages.all(file.id)) {
+      if (row.input || row.output || row.cache_read || row.cache_write) usedInFile.add(row.model);
       if (messages.has(row.key)) continue;
       const message = messageFromRow(row, file.parent_path !== null);
       messages.set(row.key, message);
       tallyMessage(metrics, message);
     }
+    for (const model of usedInFile) {
+      if (metrics.tokensByModel[model]) modelOrder.add(model);
+    }
   }
-  return { metrics, messages };
+  return { metrics, messages, modelOrder };
 }
 
-/** The model with the most tokens, the one used first when level. */
-function primaryModel(tokensByModel, models) {
-  const total = ([, t]) => t.input + t.output + t.cacheRead + t.cacheWrite;
-  const [first] = Object.entries(tokensByModel).sort((a, b) => total(b) - total(a));
-  return first?.[0] ?? models[0] ?? 'unknown';
+/** The model with the most tokens, the first in modelOrder when level. */
+function primaryModel(tokensByModel, modelOrder, models) {
+  const total = (t) => t.input + t.output + t.cacheRead + t.cacheWrite;
+  const [first] = Array.from(modelOrder).sort((a, b) => total(tokensByModel[b]) - total(tokensByModel[a]));
+  return first ?? models[0] ?? 'unknown';
 }
 
 /** The text from history.jsonl when it says more than the transcript's own summary. */
@@ -271,7 +281,7 @@ function sessionWriter(db, { subagents, winners, claims, firstClaims, projectNam
   return ({ id, path: mainPath, projectKey: key }) => {
     const main = readFile.get(id);
     const agents = (subagents.get(mainPath) ?? []).map((agent) => readFile.get(agent.id));
-    const { metrics, messages } = tallySession([main, ...agents], readMessages);
+    const { metrics, messages, modelOrder } = tallySession([main, ...agents], readMessages);
 
     const modelsByAgent = agents.map((agent) => JSON.parse(agent.models));
     const models = Array.from(new Set([JSON.parse(main.models), ...modelsByAgent].flat()));
@@ -279,7 +289,7 @@ function sessionWriter(db, { subagents, winners, claims, firstClaims, projectNam
     for (const model of modelsByAgent.flat()) agentCounts.set(model, (agentCounts.get(model) ?? 0) + 1);
 
     // Chosen from all the session holds, before other sessions claim their share
-    const primary = primaryModel(metrics.tokensByModel, models);
+    const primary = primaryModel(metrics.tokensByModel, modelOrder, models);
     const claim = claims.get(mainPath);
     for (const [messageKey, message] of messages) {
       if (firstClaims.get(messageKey) < claim) tallyMessage(metrics, message, -1);
