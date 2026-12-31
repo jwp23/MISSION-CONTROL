@@ -76,10 +76,10 @@ Behaviour that changes:
   when there is one, since that is what the table shows.
 - LAUNCH always uses the row's own project folder. Before, a search result
   from another project was launched in the selected project's folder.
-- History-only results are left out when `machine` or `status` is set, since
-  neither is known for them.
-- `/api/wip` takes `machine`, and its entries gain `projectKey`, so the sidebar
-  shows WIP counts for every project instead of only the selected one. Like the
+- History-only results are left out when `project`, `machine` or `status` is
+  set, since none is known for them.
+- `/api/wip` entries gain `projectKey` and `machine`, so the sidebar shows
+  WIP counts for every project instead of only the selected one. Like the
   session counts beside them, they follow the selected machine and ignore the
   time range. The WIP total in the top bar covers all machines, as before.
 - Marking a session WIP, or clearing the mark, keeps its edited summary.
@@ -189,6 +189,7 @@ build from scratch.
 | `history.jsonl` or Cowork metadata | Re-read when its modified time or size changes |
 | Local machine name | Rebuild sessions from stored files |
 | Index missing, damaged or unreadable | Log one line, delete it, rebuild |
+| Index file cannot be created | Log one line and keep the index in memory until the next restart |
 
 The code fingerprint is a hash of the source files involved, so nobody has to
 remember to raise a version number. The price fingerprint is checked on every
