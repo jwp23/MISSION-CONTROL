@@ -15,6 +15,7 @@ const MEMORY = ':memory:';
 const BUSY_TIMEOUT_MS = 5000;
 const WAL_RETRY_LIMIT_MS = 1000;
 const WAL_RETRY_PAUSE_MS = 10;
+const SQLITE_ERROR = 1;
 const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
@@ -232,9 +233,14 @@ function connect(indexPath, codeFingerprint) {
   }
 }
 
-/** Whether the file itself is at fault. A busy or locked index is not. */
+/**
+ * Whether the file itself is at fault. A busy or locked index is not. The
+ * statements of connect are correct, so a plain SQLITE_ERROR from one of them
+ * means a missing table or a file format that SQLite does not support.
+ */
 function isUnusable(err) {
-  return err instanceof UnusableIndexError || [SQLITE_CORRUPT, SQLITE_NOTADB].includes(primaryCode(err));
+  return err instanceof UnusableIndexError
+    || [SQLITE_ERROR, SQLITE_CORRUPT, SQLITE_NOTADB].includes(primaryCode(err));
 }
 
 /**

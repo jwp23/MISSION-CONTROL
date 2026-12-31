@@ -166,7 +166,7 @@ describe('session index file', () => {
     assert.equal(index.db.location(), file);
   });
 
-  it('works in memory when the tables of the index are not as expected', () => {
+  it('replaces an index whose tables are not as expected', () => {
     const first = openAt();
     first.db.exec('DROP TABLE files');
     close(first);
@@ -174,9 +174,25 @@ describe('session index file', () => {
     const index = openAt();
 
     assert.equal(index.isEmpty, true);
-    assert.equal(index.db.location(), null);
+    assert.equal(index.db.location(), file);
     assert.equal(logged().length, 1);
-    assert.match(logged()[0], /no such table.*memory/);
+    assert.match(logged()[0], /no such table.*rebuilding/);
+  });
+
+  it('replaces an index in a file format that SQLite does not support', () => {
+    const first = openAt();
+    addFile(first.db, '/a.jsonl');
+    close(first);
+    const bytes = fs.readFileSync(file);
+    bytes.writeUInt32BE(99, 44); // the schema format number, of which SQLite knows 1 to 4
+    fs.writeFileSync(file, bytes);
+
+    const index = openAt();
+
+    assert.deepEqual(paths(index.db), []);
+    assert.equal(index.db.location(), file);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /unsupported file format.*rebuilding/);
   });
 
   it('opens an index that another handle is writing to', () => {
