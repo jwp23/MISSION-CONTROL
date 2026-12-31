@@ -34,14 +34,14 @@ async function getJson(port, urlPath) {
   return response.json();
 }
 
-/** One session of 10 tokens, started on `date` at `time` UTC. */
-function writeSession(claudeDir, date, time = '12:00:00') {
+/** One session of 10 tokens on `model`, started on `date` at `time` UTC. */
+function writeSession(claudeDir, date, { time = '12:00:00', model = 'claude-opus-5' } = {}) {
   const dir = path.join(claudeDir, 'projects', '-tmp-usage');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${date}.jsonl`), JSON.stringify({
     type: 'assistant', sessionId: date, timestamp: `${date}T${time}Z`, requestId: `req-${date}`,
     message: {
-      id: `msg-${date}`, model: 'claude-opus-5', content: [{ type: 'text', text: 'done' }],
+      id: `msg-${date}`, model, content: [{ type: 'text', text: 'done' }],
       usage: { input_tokens: 4, output_tokens: 6 }
     }
   }));
@@ -61,14 +61,15 @@ async function scratchServer() {
   return { root, port };
 }
 
-/** Runs the real entry point of a scratch copy; resolves once it is listening. */
-async function startServer(root, { env = {}, stderr = 'inherit' } = {}) {
+// What the server logs once its price refresh has found that there is no network
+const NO_PRICES = /^pricing: using last known prices \(no network in tests\)$/m;
+
+/** Runs the real entry point of a scratch copy; resolves once it is listening and has logged `expected`. */
+async function startServer(root, { env = {}, stderr = 'inherit', expected = [NO_PRICES] } = {}) {
   const server = spawn(process.execPath, ['--require', path.join(root, 'no-network.js'), path.join(root, 'server', 'index.js')], {
     env: { ...process.env, HOME: root, ...env },
     stdio: ['ignore', 'pipe', stderr]
   });
-  // Listening, and the price refresh has reported that it got no network
-  const expected = [/running at/, /^pricing: using last known prices \(no network in tests\)$/m];
   let output = '';
   await new Promise((resolve, reject) => {
     const deadline = setTimeout(() => {
@@ -77,7 +78,7 @@ async function startServer(root, { env = {}, stderr = 'inherit' } = {}) {
     }, 5000);
     server.stdout.on('data', (chunk) => {
       output += chunk;
-      if (!expected.every((line) => line.test(output))) return;
+      if (![/running at/, ...expected].every((line) => line.test(output))) return;
       clearTimeout(deadline);
       resolve();
     });
@@ -118,7 +119,7 @@ describe('dashboard server', () => {
     ({ root, port } = await scratchServer());
 
     for (const date of ['2026-01-05', '2026-01-06', '2026-07-01']) writeSession(path.join(root, '.claude'), date);
-    writeSession(path.join(root, '.claude'), '2026-08-01', '02:00:00'); // July 31 in the Americas
+    writeSession(path.join(root, '.claude'), '2026-08-01', { time: '02:00:00' }); // July 31 in the Americas
     fs.writeFileSync(path.join(root, '.claude', 'history.jsonl'), [
       { sessionId: '2026-07-01', display: 'walrus migration', timestamp: Date.parse('2026-07-01T12:00:00Z'), project: '/tmp/usage' },
       { sessionId: 'history-only', display: 'walrus notes', timestamp: Date.parse('2026-03-01T12:00:00Z'), project: '/tmp/gone' }
@@ -255,7 +256,7 @@ describe('dashboard server', () => {
     assert.deepEqual(await pageOf('q=walrus'), [2, ['2026-07-01', 'history-only']]);
     assert.deepEqual((await getJson(port, '/api/sessions?q=walrus+notes')).rows, [{
       sessionId: 'history-only', summary: 'walrus notes', project: '/tmp/gone',
-      firstTimestamp: Date.parse('2026-03-01T12:00:00Z')
+      firstTimestamp: Date.parse('2026-03-01T12:00:00Z'), status: null, statusNote: null
     }]);
     assert.deepEqual(await pageOf('q=walrus+notes&from=2026-03-01&to=2026-03-01'), [1, ['history-only']]);
     assert.deepEqual(await pageOf('q=walrus+notes&from=2026-04-01'), [0, []]);
@@ -271,6 +272,14 @@ describe('dashboard server', () => {
     const { rows } = await getJson(port, '/api/sessions?q=ibex');
     assert.deepEqual(rows.map((r) => [r.sessionId, r.summary]), [['history-only', 'Kept ibex']]);
     await putJson(port, '/api/sessions/history-only/summary', { summary: 'walrus notes' });
+  });
+
+  it('shows the status of a history-only session', async () => {
+    await getJson(port, '/api/projects'); // reads the sessions
+    await putJson(port, '/api/sessions/history-only/status', { status: 'wip', note: 'n' });
+    const { rows } = await getJson(port, '/api/sessions?q=walrus+notes');
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.status, r.statusNote]), [['history-only', 'wip', 'n']]);
+    await putJson(port, '/api/sessions/history-only/status', { status: null });
   });
 
   it('says where each WIP session lives, null when the session is unknown', async () => {
@@ -323,6 +332,43 @@ describe('during the scan at server start', () => {
     const [page, wip] = await answers;
     assert.deepEqual([page.total, page.rows.map((r) => r.sessionId)], [1, ['2026-01-05']]);
     assert.equal(wip['2026-01-05'].projectKey, '(temp)');
+  });
+});
+
+describe('while the prices are being fetched at server start', () => {
+  let root, server, port, pricesPath, stderr;
+
+  // The fetch reads a pipe, which keeps it waiting until something is written
+  before(async () => {
+    ({ root, port } = await scratchServer());
+    writeSession(path.join(root, '.claude'), '2026-01-05', { model: 'claude-newcomer-1' });
+    pricesPath = path.join(root, 'litellm-prices');
+    execFileSync('mkfifo', [pricesPath]);
+    fs.writeFileSync(path.join(root, 'no-network.js'), `global.fetch = async () => {
+      const prices = await require('node:fs').promises.readFile(${JSON.stringify(pricesPath)}, 'utf8');
+      return { ok: true, json: async () => JSON.parse(prices) };
+    };\n`);
+    server = await startServer(root, { stderr: 'pipe', expected: [] });
+    stderr = '';
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  });
+
+  after(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('costs sessions at the fetched prices', async () => {
+    const answer = getJson(port, '/api/sessions');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    fs.writeFileSync(pricesPath, JSON.stringify({
+      'claude-newcomer-1': { litellm_provider: 'anthropic', input_cost_per_token: 1, output_cost_per_token: 2 }
+    }), { flag: 'r+' }); // r+ does not wait for a reader
+
+    const { rows } = await answer;
+    assert.deepEqual(rows.map((r) => [r.sessionId, r.totalCost]), [['2026-01-05', 16]]);
+    await stopServer(server);
+    assert.equal(stderr, '');
   });
 });
 

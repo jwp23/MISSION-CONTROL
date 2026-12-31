@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
+// The first session scan waits for a refresh, so a stalled one must end
+const FETCH_TIMEOUT_MS = 5000;
 
 let moduleHistory = null;
 let moduleHistoryPath = null;
@@ -152,11 +154,11 @@ function getHistory() {
   return moduleHistory;
 }
 
-async function refresh(fetchFn = global.fetch) {
+async function refresh(fetchFn = global.fetch, timeoutMs = FETCH_TIMEOUT_MS) {
   try {
     if (!moduleHistory) throw new Error('pricing.init() not called');
 
-    const res = await fetchFn(LITELLM_URL);
+    const res = await fetchFn(LITELLM_URL, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const normalized = normalizeLitellm(json);

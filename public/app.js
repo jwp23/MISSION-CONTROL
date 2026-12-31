@@ -857,11 +857,12 @@ const COLUMNS = [
   },
   {
     key: 'project', label: 'Project', className: 'col-project', prio: 1, sortField: 'projectName',
-    render: (s, ctx) => (
+    // A session known only from history.jsonl has no project to select
+    render: (s, ctx) => s.projectKey ? (
       <span className={`project-link ${s.projectName?.includes('/') ? 'is-path' : ''}`} {...clickableProps((e) => { e.stopPropagation(); ctx.onSelectProject?.(s.projectKey); })}>
         <bdi>{s.projectName || '-'}</bdi>
       </span>
-    ),
+    ) : '-',
     title: (s) => s.projectName
   },
   {

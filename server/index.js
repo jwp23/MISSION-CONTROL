@@ -29,7 +29,7 @@ sessionState.load();
 // Initialize pricing with history persistence
 const pricing = require('./pricing');
 pricing.init({});
-pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); }).catch(console.error);
+const firstRefresh = pricing.refresh().then((changed) => { if (changed) console.log('pricing: history updated from LiteLLM'); }).catch(console.error);
 pricing.startAutoRefresh();
 
 const sources = require('./sources');
@@ -56,6 +56,7 @@ let localMachine = null;
 
 /** Resolve sources, parse every session (cached), return the flat list. */
 async function loadAllSessions() {
+  await firstRefresh; // a parsed session keeps its cost, so the prices have to be current first
   const { sources: list, localMachine: machine } = sources.resolveSources();
   localMachine = machine;
   await loadHistoryIndexes(list);
@@ -83,9 +84,14 @@ app.get('/api/projects', async (req, res) => {
   }
 });
 
+/** The status fields of a session table row. */
+function statusFields(sessionId) {
+  const ss = sessionState.getStatus(sessionId);
+  return { status: ss?.status ?? null, statusNote: ss?.note ?? null };
+}
+
 /** A session as the session table shows it. */
 function sessionRow(s) {
-  const ss = sessionState.getStatus(s.sessionId);
   const summaryOverride = sessionState.getSummary(s.sessionId);
   return {
     sessionId: s.sessionId,
@@ -103,8 +109,7 @@ function sessionRow(s) {
     toolCallCount: s.metrics.toolCallCount,
     subagentCount: s.subagentCount,
     timeSaved: s.timeSaved,
-    status: ss?.status ?? null,
-    statusNote: ss?.note ?? null,
+    ...statusFields(s.sessionId),
     machine: s.machine,
     projectKey: s.projectKey,
     projectName: s.projectName,
@@ -138,6 +143,7 @@ function historyOnlyRows(history, query) {
       summary: sessionState.getSummary(sessionId) ?? display,
       project,
       firstTimestamp: timestamp,
+      ...statusFields(sessionId),
       historyText: historyText(entries)
     });
   }
