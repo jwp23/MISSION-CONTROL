@@ -250,7 +250,17 @@ const subagentsByModel = (models) =>
 /** Everything about one session with its own summary, or null when no transcript has the id. */
 function sessionDetail(db, sessionId, { multiplier }) {
   const row = db.prepare(SESSION_BY_ID).get(sessionId);
-  if (!row) return null;
+  return row ? detailOf(db, row, multiplier) : null;
+}
+
+/** The same of the copy in one project folder, even one that lost to another; null when the folder has none. */
+function sessionDetailInFolder(db, sessionId, encodedPath, { multiplier }) {
+  const row = db.prepare(`SELECT * FROM sessions WHERE session_id = ? AND encoded_path = ?
+    ORDER BY shadowed_by IS NOT NULL LIMIT 1`).get(sessionId, encodedPath);
+  return row ? detailOf(db, row, multiplier) : null;
+}
+
+function detailOf(db, row, multiplier) {
   const models = db.prepare('SELECT * FROM session_models WHERE session = ? ORDER BY rowid').all(row.id);
   const hasSubagents = row.subagent_count !== null;
   return {
@@ -463,6 +473,6 @@ function dailyRows(db, scope) {
 }
 
 module.exports = {
-  scopeOf, sessionPage, sessionDetail, wipSessions, totals, projectRows, projectFolders, machineRows, duplicateRows,
-  dailyRows
+  scopeOf, sessionPage, sessionDetail, sessionDetailInFolder, wipSessions, totals, projectRows, projectFolders,
+  machineRows, duplicateRows, dailyRows
 };

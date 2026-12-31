@@ -69,6 +69,20 @@ describe('compareWithClaudeCode', () => {
   });
 });
 
+describe('a session that two recorded projects hold', () => {
+  it('is compared in each, by the transcript in its own folder', async () => {
+    const projects = Object.fromEntries([
+      project('/w/original', 's-both', { transcript: 100, recorded: 100, startedAt: 1 }),
+      project('/w/copy', 's-both', { transcript: 300, recorded: 200, startedAt: 2 })
+    ]);
+
+    assert.deepEqual(await compareWithClaudeCode({ claudeDir, projects }), [
+      { sessionId: 's-both', ours: 300, theirs: 200 },
+      { sessionId: 's-both', ours: 100, theirs: 100 }
+    ]);
+  });
+});
+
 describe('verdict', () => {
   const rows = (...ratios) => ratios.map((r, i) => ({ sessionId: `s${i}`, ours: r * 100, theirs: 100 }));
 

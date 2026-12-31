@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { sessionDetail } = require('./index-queries');
+const { sessionDetailInFolder } = require('./index-queries');
 const { refreshIndex } = require('./index-refresh');
 const { openIndex } = require('./session-index');
 
@@ -28,14 +28,14 @@ function recordedTokens(u) {
 /** The name of a project's folder under ~/.claude/projects. */
 const folderName = (cwd) => cwd.replaceAll(/[^a-zA-Z0-9]/g, '-');
 
-/** The last session Claude Code recorded for each project, where we can read it, by project path. */
+/** The last session Claude Code recorded for each project, by project path; null where we cannot read it. */
 async function readLastSessions(projectsDir, projects) {
   const index = openIndex({ path: ':memory:' });
   try {
     const folders = projects.map(([cwd]) => folderName(cwd));
     await refreshIndex(index, { sources: [{ machine: null, projectsDir, folders }] });
-    return new Map(projects.map(([cwd, p]) => [cwd, sessionDetail(index.db, p.lastSessionId, {})])
-      .filter(([cwd, session]) => session?.encodedPath === folderName(cwd)));
+    return new Map(projects.map(([cwd, p]) =>
+      [cwd, sessionDetailInFolder(index.db, p.lastSessionId, folderName(cwd), {})]));
   } finally {
     index.close();
   }
