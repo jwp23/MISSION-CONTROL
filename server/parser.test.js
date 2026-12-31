@@ -155,6 +155,13 @@ test('readTranscript: long goal truncated to 120 chars', async () => {
   assert.strictEqual(r.summary.length, 120);
 });
 
+test('readTranscript: a goal is never cut in the middle of an emoji', async () => {
+  const summaryOf = async (text) => (await readTranscript(writeFixture('emoji.jsonl', [userLine(text)]))).summary;
+  const after = 'y'.repeat(20);
+  assert.strictEqual(await summaryOf(`${'x'.repeat(116)}\u{1F680}${after}`), 'x'.repeat(116) + '...');
+  assert.strictEqual(await summaryOf(`${'x'.repeat(115)}\u{1F680}${after}`), 'x'.repeat(115) + '\u{1F680}...');
+});
+
 test('readTranscript: duration estimated from timestamps when no turn_duration', async () => {
   const p = writeFixture('duration.jsonl', [
     JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { content: 'estimate duration from timestamps' } }),

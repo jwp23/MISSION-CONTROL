@@ -275,8 +275,8 @@ function buildGoal(userMessages) {
     }
   }
 
-  // Truncate goal
-  if (goal.length > 120) goal = goal.substring(0, 117) + '...';
+  // Truncate goal, without the first half of a character that is cut in two, as an emoji can be
+  if (goal.length > 120) goal = goal.substring(0, 117).replace(/[\uD800-\uDBFF]$/, '') + '...';
   return goal;
 }
 
