@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRange } = require('./timerange');
-const { dailyUsage, usagePoints } = require('./usage-points');
+const { dailyUsage, monthlyRows, usagePoints } = require('./usage-points');
 
 const DAY_MS = 86_400_000;
 const NO_RANGE = parseRange({});
@@ -62,6 +62,23 @@ describe('dailyUsage', () => {
     const start = '2026-12-01T00:00:00Z';
     const [day] = dailyUsage([session(start, { constructor: tokens(3) }), session(start, { constructor: tokens(4) })]);
     assert.deepEqual(day.models, { constructor: 7 });
+  });
+});
+
+describe('monthlyRows', () => {
+  it('sums the days of each month, without their models', () => {
+    const day = (date, tokens, cost, sessions, durationMs) => ({ date, tokens, cost, sessions, durationMs, models: { opus: tokens } });
+    assert.deepEqual(monthlyRows([
+      day('2025-12-31', 5, 1, 1, 10), day('2026-01-01', 7, 2, 2, 20), day('2026-01-31', 8, 3, 1, 30), day('2026-03-01', 1, 1, 1, 1)
+    ]), [
+      { month: '2025-12', tokens: 5, cost: 1, sessions: 1, durationMs: 10 },
+      { month: '2026-01', tokens: 15, cost: 5, sessions: 3, durationMs: 50 },
+      { month: '2026-03', tokens: 1, cost: 1, sessions: 1, durationMs: 1 }
+    ]);
+  });
+
+  it('is empty without usage', () => {
+    assert.deepEqual(monthlyRows([]), []);
   });
 });
 

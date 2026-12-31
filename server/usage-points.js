@@ -41,6 +41,21 @@ function dailyUsage(sessions, timeZone = 'UTC') {
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** Usage per month of `days` (from dailyUsage), oldest first, without a split by model. */
+function monthlyRows(days) {
+  const byMonth = new Map();
+  for (const { date, tokens, cost, sessions, durationMs } of days) {
+    const month = date.slice(0, 7);
+    if (!byMonth.has(month)) byMonth.set(month, { month, tokens: 0, cost: 0, sessions: 0, durationMs: 0 });
+    const total = byMonth.get(month);
+    total.tokens += tokens;
+    total.cost += cost;
+    total.sessions += sessions;
+    total.durationMs += durationMs;
+  }
+  return [...byMonth.values()];
+}
+
 /** What one chart point covers in a window from `from` to `to` (ms, both days included). */
 function unitFor(from, to) {
   if (Math.floor(to / DAY_MS) - Math.floor(from / DAY_MS) < MAX_DAYS_PLOTTED_DAILY) return 'day';
@@ -95,4 +110,4 @@ function usagePoints(days, range, now = Date.now(), timeZone = 'UTC') {
   return { unit, points: [...byStart.values()] };
 }
 
-module.exports = { dailyUsage, usagePoints };
+module.exports = { dailyUsage, monthlyRows, usagePoints };

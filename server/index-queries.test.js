@@ -7,8 +7,12 @@ const config = require('./config');
 const { buildHistoryIndex } = require('./parser');
 const { openIndex } = require('./session-index');
 const { refreshIndex } = require('./index-refresh');
-const { scopeOf, sessionPage, sessionDetail, wipSessions } = require('./index-queries');
+const {
+  scopeOf, sessionPage, sessionDetail, wipSessions, totals, projectRows, projectFolders, machineRows, duplicateRows,
+  dailyRows
+} = require('./index-queries');
 const { parsePageQuery, pageRows, SORT_FIELDS } = require('./session-page');
+const { dailyUsage } = require('./usage-points');
 const scanner = require('./scanner');
 const scope = require('./scope');
 const timerange = require('./timerange');
@@ -33,6 +37,8 @@ async function readInMemory(overrides) {
   scanner.sessionCache.clear();
   const discovered = await scanner.discoverSessions(sources, histories);
   const scoped = (query) => scope.scopedSessions(discovered, query, LOCAL);
+  // For totals, which add up the time saved that each session carries
+  const timed = (query) => scoped(query).map((s) => ({ ...s, timeSaved: timeSaved(s) }));
   const timeSaved = ({ metrics: { totalDurationMs: ms } }) =>
     ({ sessionDurationMs: ms, estimatedManualMs: ms * MULTIPLIER, timeSavedMs: ms * (MULTIPLIER - 1), multiplier: MULTIPLIER });
   const statusFields = (id) => ({ status: overrides[id]?.status ?? null, statusNote: overrides[id]?.note ?? null });
@@ -82,7 +88,17 @@ async function readInMemory(overrides) {
       const withHistory = page.q && !query.project && !query.machine && !page.status;
       return pageRows(withHistory ? rows.concat(historyOnlyRows(query)) : rows, page);
     },
-    details: () => scoped({}).map(({ messages, ...detail }) => ({ ...detail, timeSaved: timeSaved(detail) }))
+    details: () => scoped({}).map(({ messages, ...detail }) => ({ ...detail, timeSaved: timeSaved(detail) })),
+    totals(query) {
+      const sessions = timed(query);
+      return { ...scanner.aggregateSessions(sessions), projectCount: new Set(sessions.map((s) => s.projectKey)).size };
+    },
+    projects: (query, homeDir) => scope.groupProjects(timed(query), homeDir),
+    // As /api/beads groups them: every copy counts
+    folders: (homeDir) => scope.groupProjects(discovered, homeDir)
+      .map(({ key, name, localPath, hasBeads }) => ({ key, name, localPath, hasBeads })),
+    machines: (query) => scope.machinesSummary(timed(query)),
+    days: (query) => dailyUsage(scoped(query), timerange.toTimeZone(query.tz))
   };
 }
 
@@ -95,6 +111,12 @@ function rounded(value, key = '') {
 }
 
 const assertSame = (actual, expected, message) => assert.deepEqual(rounded(actual), rounded(expected), message);
+
+/** Also checks the order of keys, in which the dashboard lists models. */
+function assertSameOrder(actual, expected, message) {
+  assertSame(actual, expected, message);
+  assert.equal(JSON.stringify(rounded(actual)), JSON.stringify(rounded(expected)), message);
+}
 
 // --- The fixture ---
 
@@ -326,6 +348,144 @@ describe('session queries over a mixed index', () => {
       'no-such-session': { ...OVERRIDES['no-such-session'], projectKey: null, machine: null },
       constructor: { ...OVERRIDES.constructor, projectKey: null, machine: null }
     });
+  });
+
+  // Every kind of limit, alone and together
+  const SCOPES = [
+    {}, ...[...PROJECTS, '(cowork)', 'nowhere'].map((project) => ({ project })),
+    ...['desk', 'laptop', 'Attic', 'spare'].map((machine) => ({ machine })),
+    { from: '2026-01-05' }, { to: '2026-01-05' }, { from: '2026-01-05', to: '2026-01-20' },
+    { from: '2026-01-05', to: '2026-01-20', tz: 'America/Los_Angeles' }, { tz: 'Asia/Tokyo' },
+    { from: '2026-01-05', to: '2026-02-01', tz: 'America/Los_Angeles', machine: 'desk', project: 'work/app' }
+  ];
+
+  for (const query of SCOPES) {
+    it(`totals and charts the sessions of ${JSON.stringify(query)}`, () => {
+      const inScope = scopeOf(query);
+      const home = beside('home');
+      assertSameOrder(totals(db, inScope, { multiplier: MULTIPLIER }), memory.totals(query));
+      assertSameOrder(projectRows(db, inScope, { multiplier: MULTIPLIER, homeDir: home }), memory.projects(query, home));
+      assertSameOrder(machineRows(db, inScope, { multiplier: MULTIPLIER }), memory.machines(query));
+      assertSame(dailyRows(db, inScope), memory.days(query));
+    });
+  }
+
+  it('says which projects have a folder and beads on this machine', () => {
+    const home = beside('home');
+    fs.mkdirSync(path.join(home, 'work/app/.beads'), { recursive: true });
+    fs.mkdirSync(path.join(home, 'work/tool'), { recursive: true });
+    const folders = projectRows(db, scopeOf({}), { multiplier: 1, homeDir: home })
+      .map(({ key, localPath, hasBeads }) => [key, localPath, hasBeads]).filter(([, localPath]) => localPath);
+    assert.deepEqual(folders.sort(), [
+      ['work/app', path.join(home, 'work/app'), true], ['work/tool', path.join(home, 'work/tool'), false]
+    ]);
+    const byKey = (a, b) => (a.key < b.key ? -1 : 1);
+    assert.deepEqual(projectFolders(db, { homeDir: home }).sort(byKey), memory.folders(home).sort(byKey));
+  });
+});
+
+describe('totals over small trees', () => {
+  let index;
+
+  beforeEach(createTree);
+  afterEach(() => {
+    index.close();
+    scanner.sessionCache.clear();
+    removeTree();
+  });
+
+  const inProject = (project, id, at) => ({ ...user(id, at), cwd: `/home/joe/${project}` });
+  const allTotals = () => totals(index.db, scopeOf({}), { multiplier: MULTIPLIER });
+  const allProjects = () => projectRows(index.db, scopeOf({}), { multiplier: MULTIPLIER, homeDir: beside('home') });
+
+  it('dates a session by the viewer\'s day', async () => {
+    session('night', [user('night', 31 * DAY + 2 * 60), reply('m1', 31 * DAY + 2 * 60 + 1)]);
+    index = await builtIndex();
+    const dates = (tz) => dailyRows(index.db, scopeOf({ tz })).map((day) => day.date);
+    assert.deepEqual(dates('UTC'), ['2026-02-01']);
+    assert.deepEqual(dates('America/Los_Angeles'), ['2026-01-31']);
+  });
+
+  it('counts sessions without a time in the totals and leaves them out of the days', async () => {
+    session('dated', [user('dated', 0), reply('m1', 1)]);
+    session('undated', [user('undated', null), reply('m2', null)]);
+    session('epoch', [user('epoch', -minutes(0) / 60_000), reply('m4', null)]);
+    session('nameless', [user(null, null), reply('m3', null, { output: 200 })]);
+    index = await builtIndex();
+    const memory = await readInMemory(overridesOf({}));
+    assertSameOrder(allTotals(), memory.totals({}));
+    assert.equal(allTotals().sessionCount, 4);
+    assertSame(dailyRows(index.db, scopeOf({})), memory.days({}));
+    assert.deepEqual(dailyRows(index.db, scopeOf({})).map((day) => day.sessions), [1]);
+  });
+
+  it('lists level projects and models as they are found, a winner in the place of its first copy', async () => {
+    const write = (id, project, model, options) =>
+      session(id, [inProject(project, id, 0), reply(`m-${id}`, 1, { model })], { project: `-home-joe-${project}`, ...options });
+    write('newer', 'beta', HAIKU, { mtime: 9 });
+    write('older', 'beta', SONNET, { mtime: 5 });
+    write('b-2', 'alpha', HAIKU, { machine: 'laptop' });
+    write('b-1', 'alpha', HAIKU, { machine: 'laptop' });
+    write('z-1', 'zeta', OPUS, {});
+    write('z-2', 'zeta', OPUS, {});
+    // The local machine's copy wins, but the other machine is read first
+    write('z-1', 'zeta', OPUS, { machine: 'attic' });
+    index = await builtIndex();
+    const memory = await readInMemory(overridesOf({}));
+    assertSameOrder(allProjects(), memory.projects({}, beside('home')));
+    assert.deepEqual(allProjects().map((p) => p.key), ['zeta', 'beta', 'alpha']);
+    assert.deepEqual(Object.keys(allTotals().tokensByModel), [OPUS, HAIKU, SONNET]);
+    assertSameOrder(allTotals(), memory.totals({}));
+  });
+
+  it('gives projects a folder even when all their sessions are copies that lost', async () => {
+    session('a', [inProject('work/app', 'a', 0), reply('m1', 1)]);
+    session('a', [inProject('work/moved', 'a', 0), reply('m1', 1)], { machine: 'laptop' });
+    fs.mkdirSync(path.join(beside('home'), 'work/moved/.beads'), { recursive: true });
+    index = await builtIndex();
+    assert.deepEqual(allProjects().map((p) => p.key), ['work/app']);
+    assert.deepEqual(projectFolders(index.db, { homeDir: beside('home') }), [
+      { key: 'work/app', name: 'app', localPath: null, hasBeads: false },
+      { key: 'work/moved', name: 'moved', localPath: path.join(beside('home'), 'work/moved'), hasBeads: true }
+    ]);
+  });
+
+  it('has no machine rows for a single source without a name', async () => {
+    session('a', [user('a', 0), reply('m1', 1)]);
+    index = openIndex({ path: ':memory:', codeFingerprint: 'test' });
+    const [{ projectsDir }] = sourcesOnDisk();
+    await refreshIndex(index, { sources: [{ machine: null, projectsDir }] });
+    assert.deepEqual(machineRows(index.db, scopeOf({}), { multiplier: MULTIPLIER }), []);
+    assert.deepEqual(allProjects().map((p) => p.sessionCount), [1]);
+  });
+
+  it('counts each losing copy once, under the machine that won in the end', async () => {
+    const copy = (id, machine, options) =>
+      session(id, [user(id, 0), reply(`m-${id}`, 1)], { machine, ...options });
+    // attic loses to bench, which has the newest session, and both lose to the local machine
+    for (const machine of ['attic', 'bench', LOCAL]) copy('everywhere', machine);
+    copy('new', 'bench');
+    session('newest', [user('newest', 50), reply('m-newest', 51)], { machine: 'bench' });
+    copy('twice', LOCAL);
+    copy('twice', LOCAL, { project: '-elsewhere' });
+    copy('new', LOCAL);
+    copy('remote', 'attic');
+    copy('remote', 'bench');
+    index = await builtIndex();
+    assert.deepEqual(duplicateRows(index.db), [
+      { machine: 'bench', shadowedBy: LOCAL, sessionCount: 2 },
+      { machine: 'attic', shadowedBy: 'bench', sessionCount: 1 },
+      { machine: 'attic', shadowedBy: LOCAL, sessionCount: 1 }
+    ]);
+  });
+
+  it('is empty without sessions or copies', async () => {
+    index = await builtIndex();
+    const memory = await readInMemory(overridesOf({}));
+    assertSameOrder(allTotals(), memory.totals({}));
+    for (const rows of [allProjects(), projectFolders(index.db), duplicateRows(index.db), dailyRows(index.db, scopeOf({}))]) {
+      assert.deepEqual(rows, []);
+    }
   });
 });
 
