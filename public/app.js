@@ -1428,6 +1428,8 @@ function App() {
     sortField, sortDir, onSort: handleSort,
     onStatusChange: handleStatusChange, onSummaryEdit: handleSummaryEdit,
     localMachine, showMachine: machines.length > 0,
+    // Search results span projects, so the folder comes from the row, not the selected project
+    localPathFor: (s) => localPaths[s.projectKey],
   };
 
   let content;
@@ -1437,7 +1439,7 @@ function App() {
         <ContentHeader title="All Projects" sessionCount={stats.sessionCount}
           totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
         {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject, localPathFor: (s) => localPaths[s.projectKey] }} />}
+          tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
         <Rollup aggregate={stats} machines={machines}
           bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
       </>
@@ -1453,7 +1455,7 @@ function App() {
           sessionCount={projectStats ? projectStats.sessionCount : currentProject.sessionCount}
           totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
         {sessionsShown && <SessionsPane loading={loadingSessions} sessions={displaySessions}
-          tableProps={{ ...tableProps, localPathFor: () => currentProject.localPath }} />}
+          tableProps={tableProps} />}
         <Rollup aggregate={agg} machines={machines}
           bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
             spend: projectSpend, localSpend: localProjectSpend, machines })} />
