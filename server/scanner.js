@@ -295,7 +295,8 @@ async function getProjectSessions(project, historyIndex, visitedKeys = new Set()
 
 /**
  * The folders of a source that hold main transcripts, as getProjectSessions
- * takes them. Those of a Cowork source also have the session's metadata.
+ * takes them. Those of a Cowork source also have the session's metadata. Any
+ * other source can name the `folders` to list, which are all of them otherwise.
  */
 function listProjects(source) {
   if (source.kind === 'cowork') return listCoworkProjects(source);
@@ -305,7 +306,7 @@ function listProjects(source) {
     projectsDir: source.projectsDir,
     encodedPath: path.basename(sessionsDir),
     sessionsDir
-  }));
+  })).filter(project => source.folders?.includes(project.encodedPath) ?? true);
 }
 
 /**

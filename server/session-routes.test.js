@@ -430,6 +430,17 @@ describe('session routes over two machines', () => {
     await assertBody('/api/sessions?q=walrus&machine=desk', { total: 0, rows: [] });
   });
 
+  it('/api/sessions searches session names and ids', async () => {
+    await assertBody('/api/sessions?q=index+WORK', page(MAIN));
+    await assertBody('/api/sessions?q=S-RESUM', page(RESUMED));
+  });
+
+  it('/api/sessions sorts by any column, and by id where that is level', async () => {
+    await assertBody('/api/sessions?sort=turnCount', page(MAIN, SHARED, COWORK, FIRST, LATE, RESUMED, T1, T2, T3));
+    await assertBody('/api/sessions?sort=turnCount&dir=asc', page(COWORK, FIRST, LATE, RESUMED, T1, T2, T3, SHARED, MAIN));
+    await assertBody('/api/sessions?sort=projectName&dir=asc', page(COWORK, FIRST, LATE, MAIN, RESUMED, SHARED, T1, T2, T3));
+  });
+
   it('/api/sessions/:id gives each session in full, counting each message once', async () => {
     for (const s of ALL) {
       const { filePath, fileSize, ...body } = await okBody(`/api/sessions/${s.sessionId}`);

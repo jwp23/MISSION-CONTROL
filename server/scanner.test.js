@@ -998,6 +998,13 @@ describe('listTranscripts', () => {
     assert.deepEqual(listed({ machine: null, projectsDir: root }).map((t) => t.path), [main]);
   });
 
+  it('lists only the named project folders of a source that names any', () => {
+    const main = writeFile(100, '-work-app', 'a.jsonl');
+    writeFile(100, '-work-app-old', 'b.jsonl');
+
+    assert.deepEqual(listed({ machine: null, projectsDir: root, folders: ['-work-app', '-gone'] }).map((t) => t.path), [main]);
+  });
+
   it('gives Cowork transcripts the title and first folder of their metadata', () => {
     const writeMeta = (id, meta) => {
       const file = writeFile(0, 'account', 'org', `local_${id}.json`);
