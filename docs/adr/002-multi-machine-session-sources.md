@@ -3,6 +3,8 @@
 **Date:** 2026-09-21
 **Status:** Accepted
 
+> Superseded (in part) 2026-12-31 by ADR-004: the rejection of a SQLite index.
+
 ## Context
 
 MISSION-CONTROL reads Claude Code transcripts from `~/.claude/projects` on one
