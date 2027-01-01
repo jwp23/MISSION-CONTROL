@@ -1,7 +1,7 @@
 import { clickableProps } from "./clickable-props.mjs";
 import { formatCost, formatCount, formatDuration, formatTokens } from "./format.mjs";
 import { shortModel } from "./model-series.mjs";
-import { figureText } from "./selection-figures.mjs";
+import { figureText, manualTimeText } from "./selection-figures.mjs";
 import { useStoredCollapse } from "./use-stored-collapse.js";
 import { BeadCount, BeadCost } from "./bead-numbers.js";
 
@@ -96,7 +96,7 @@ export function Rollup({ aggregate, bead, machines }) {
         <div className="rollup-section">
           <div className="rollup-title">Time</div>
           <div><span className="rollup-label">Claude Time</span> <span className="rollup-value time">{figureText(aggregate, 'totalDurationMs', formatDuration)}</span></div>
-          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost">{figureText(aggregate, 'totalDurationMs', ms => formatDuration(ms * 8))}</span></div>
+          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost">{manualTimeText(aggregate, formatDuration)}</span></div>
           <div><span className="rollup-label">Time Saved</span> <span className="rollup-value green">{figureText(aggregate, 'timeSavedMs', formatDuration)}</span></div>
         </div>
         {machines.length > 0 && (
