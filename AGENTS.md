@@ -2,6 +2,8 @@
 
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
+Before editing the dashboard, see "Where things live" in `CLAUDE.md`.
+
 ## Quick Reference
 
 ```bash
