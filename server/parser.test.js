@@ -12,7 +12,10 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
 // Pricing a message without this would create the price history in the repo
 before(() => pricing.init({ historyPath: path.join(tmpDir, 'pricing-history.json') }));
-after(() => pricing._resetForTesting());
+after(() => {
+  pricing._resetForTesting();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
 
 function writeFixture(name, lines) {
   const p = path.join(tmpDir, name);

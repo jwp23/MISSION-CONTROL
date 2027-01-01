@@ -1,4 +1,4 @@
-const { describe, it } = require('node:test');
+const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -42,6 +42,7 @@ describe('displayNames', () => {
 describe('localPath', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-home-'));
   fs.mkdirSync(path.join(home, 'workspace', 'app'), { recursive: true });
+  after(() => fs.rmSync(home, { recursive: true, force: true }));
 
   it('returns the absolute path when the key exists under home', () => {
     assert.equal(localPath('workspace/app', home), path.join(home, 'workspace', 'app'));

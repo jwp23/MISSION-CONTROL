@@ -203,6 +203,7 @@ All endpoints return JSON.
 | `GET` | `/api/duplicates` | Machines whose transcripts are a copy of another machine's |
 | `GET` | `/api/unreadable` | Paths the last refresh had no permission to read; `[]` when healthy |
 | `GET` | `/api/active` | Currently running Claude Code sessions |
+| `GET` | `/api/plan-usage` | Claude plan usage (five-hour and seven-day limits) |
 | `GET` | `/api/wip` | Sessions marked as WIP, with each one's `projectKey` and `machine` |
 | `GET` | `/api/config` | Current configuration |
 | `PUT` | `/api/config` | Update configuration |

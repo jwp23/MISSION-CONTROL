@@ -38,8 +38,8 @@ describe('transcripts with malformed values', () => {
     subagent(a, 'agent-1', [user('a', 1), reply('m2', 2, { model: 'claude-\ud83d' })]);
 
     assert.equal(rowOf(await builtIndex(), a).primary_model, 'claude-\ufffd');
-    assert.equal(warn.mock.callCount(), 2);
-    for (const call of warn.mock.calls) assert.match(call.arguments[0], /no rate for model "claude-\ufffd"/);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /no rate for model "claude-\ufffd"/);
   });
 
   it('count a model that is not text as unknown', async () => {

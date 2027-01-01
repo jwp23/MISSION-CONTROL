@@ -14,6 +14,7 @@ const config = require('./config');
 const fakeClaudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-claude-'));
 const fixtureRoot = path.join(fakeClaudeDir, 'projects');
 fs.mkdirSync(fixtureRoot);
+after(() => fs.rmSync(fakeClaudeDir, { recursive: true, force: true }));
 
 function loadTestConfig() {
   config.load();

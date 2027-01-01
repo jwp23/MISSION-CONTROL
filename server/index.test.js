@@ -7,7 +7,7 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { getJson, scratchServer, startServer, stopServer } = require('./test-server');
+const { NO_PRICES, getJson, scratchServer, startServer, stopServer } = require('./test-server');
 
 function accepts(host, port) {
   return new Promise((resolve) => {
@@ -307,6 +307,53 @@ describe('while the prices are being fetched at server start', () => {
 
     const { rows } = await answer;
     assert.deepEqual(rows.map((r) => [r.sessionId, r.totalCost]), [['2026-01-05', 16]]);
+    await stopServer(server);
+    assert.equal(stderr, '');
+  });
+});
+
+describe('a server with no price history and a corrupt seed', () => {
+  let root, port, server, stderr;
+
+  beforeEach(async () => {
+    ({ root, port } = await scratchServer());
+    writeSession(path.join(root, '.claude'), '2026-01-05', { model: 'claude-newcomer-1' });
+    fs.writeFileSync(path.join(root, 'server', 'pricing-seed.json'), '{not valid json');
+    stderr = '';
+  });
+
+  afterEach(async () => {
+    await stopServer(server);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  async function start(expected) {
+    server = await startServer(root, { stderr: 'pipe', expected });
+    server.stderr.on('data', (chunk) => { stderr += chunk; });
+  }
+
+  // The project list waits for the refresh, and so for any recalculation
+  const costs = async () => {
+    await getJson(port, '/api/projects');
+    return (await getJson(port, '/api/sessions')).rows.map((r) => r.totalCost);
+  };
+  const historyFile = () => path.join(root, 'pricing-history.json');
+
+  it('runs without prices, then corrects the stored costs once they can be fetched', async () => {
+    await start([NO_PRICES, /^pricing: no prices until a refresh succeeds, seed unreadable/m]);
+    assert.deepEqual(await costs(), [0]);
+    assert.equal(fs.existsSync(historyFile()), false);
+    await stopServer(server);
+    assert.match(stderr, /no rate for model "claude-newcomer-1"/);
+
+    fs.writeFileSync(path.join(root, 'no-network.js'), `global.fetch = async () => ({ ok: true, json: async () => ({
+      'claude-newcomer-1': { litellm_provider: 'anthropic', input_cost_per_token: 1, output_cost_per_token: 2 }
+    }) });\n`);
+    stderr = '';
+    await start([/^pricing: history updated from LiteLLM$/m]);
+
+    assert.deepEqual(await costs(), [16]);
+    assert.ok(fs.existsSync(historyFile()));
     await stopServer(server);
     assert.equal(stderr, '');
   });

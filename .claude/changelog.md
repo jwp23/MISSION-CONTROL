@@ -38,6 +38,8 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 - A malformed entry in `session-state.json` no longer breaks the session table. It is left out, and the file it came from is kept beside it.
 - LAUNCH on a search result uses that session's own project folder.
 - Marking or clearing WIP no longer erases an edited summary.
+- A pricing seed that cannot be used or saved no longer stops the server from starting. Without a usable seed or saved price history it runs without prices until a refresh succeeds.
+- A model with no rate is warned about once per server run, not once for each of its messages.
 - The server no longer keeps old versions of changed transcripts in memory.
 - One-hour prompt-cache writes were billed at the five-minute rate, undercounting every session that used the one-hour TTL (all Cowork sessions and hundreds of Claude Code ones). Cache writes are now split by TTL from `usage.cache_creation`; one-hour tokens bill at 2× base input. Totals rise on upgrade.
 - Cross-machine duplicate sessions are surfaced instead of silently dropped (MISSION-CONTROL-5ha). Precedence is now decided once per source — this machine first, then the machine with the most recent session, then by name — so a copied transcript history no longer wins ties and misattributes another machine's spend. A banner names the machine holding the copy and points at the agent-downlink mirror; `GET /api/duplicates` exposes the same report.

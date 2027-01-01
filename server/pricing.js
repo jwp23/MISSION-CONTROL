@@ -8,6 +8,8 @@ const FETCH_TIMEOUT_MS = 5000;
 
 let moduleHistory = null;
 let moduleHistoryPath = null;
+// A model with no rate is warned about once, not for each of its messages
+const unpricedModels = new Set();
 
 // `suffix` selects a LiteLLM price tier: '' is the base rate.
 function ratesFrom(v, suffix) {
@@ -125,47 +127,51 @@ function resolvePricing(history, model, timestampMs) {
   return withLaterTier(entries, entry, name, ratesInForce(entries, entry, name));
 }
 
-function ensureHistory() {
-  try {
-    return getHistory();
-  } catch {
-    try {
-      init({});
-      return getHistory();
-    } catch {
-      return { entries: [] };
-    }
-  }
-}
-
 function writeHistoryAtomic(historyPath, history) {
   const tmpPath = `${historyPath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(history, null, 2));
   fs.renameSync(tmpPath, historyPath);
 }
 
+function readHistory(file) {
+  const history = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  if (!history?.entries?.length) throw new Error('no price entries');
+  return history;
+}
+
+// Pricing must never stop the server, so a seed that cannot be used or saved is
+// only logged. An unusable seed saves nothing, so a start before any refresh has
+// saved a history reads the seed again.
 function seedHistory(historyPath, seedPath) {
-  const seed = JSON.parse(fs.readFileSync(seedPath, 'utf-8'));
-  moduleHistory = seed;
-  writeHistoryAtomic(historyPath, seed);
-  return moduleHistory;
+  let seed;
+  try {
+    seed = readHistory(seedPath);
+  } catch (err) {
+    console.log(`pricing: no prices until a refresh succeeds, seed unreadable (${err.message})`);
+    return { entries: [] };
+  }
+  try {
+    writeHistoryAtomic(historyPath, seed);
+  } catch (err) {
+    console.log(`pricing: seed prices not saved (${err.message})`);
+  }
+  return seed;
 }
 
 function init(opts = {}) {
   moduleHistoryPath = opts.historyPath || path.join(__dirname, '..', 'pricing-history.json');
   const seedPath = opts.seedPath || path.join(__dirname, 'pricing-seed.json');
 
-  if (fs.existsSync(moduleHistoryPath)) {
-    try {
-      moduleHistory = JSON.parse(fs.readFileSync(moduleHistoryPath, 'utf-8'));
-    } catch {
-      console.log('pricing: history corrupt, re-seeded');
-      seedHistory(moduleHistoryPath, seedPath);
-    }
-  } else {
-    seedHistory(moduleHistoryPath, seedPath);
+  if (!fs.existsSync(moduleHistoryPath)) {
+    moduleHistory = seedHistory(moduleHistoryPath, seedPath);
+    return moduleHistory;
   }
-
+  try {
+    moduleHistory = readHistory(moduleHistoryPath);
+  } catch {
+    moduleHistory = seedHistory(moduleHistoryPath, seedPath);
+    console.log(moduleHistory.entries.length ? 'pricing: history corrupt, re-seeded' : 'pricing: history corrupt');
+  }
   return moduleHistory;
 }
 
@@ -205,6 +211,7 @@ function _resetForTesting() {
   moduleHistory = null;
   moduleHistoryPath = null;
   testConfig = null;
+  unpricedModels.clear();
 }
 
 let testConfig = null;
@@ -219,10 +226,13 @@ function getPricing(model, timestampMs) {
     const p = matchConfigPricing(cfg.pricing, model);
     if (p) return p;
   }
-  const history = ensureHistory();
+  const history = moduleHistory ?? init({});
   const resolved = resolvePricing(history, model, timestampMs);
   if (resolved) return resolved;
-  console.warn(`pricing: no rate for model "${model}", falling back to sonnet/$0`);
+  if (!unpricedModels.has(model)) {
+    unpricedModels.add(model);
+    console.warn(`pricing: no rate for model "${model}", falling back to sonnet/$0`);
+  }
   const latest = history.entries[history.entries.length - 1];
   return latest?.prices['claude-sonnet-5'] || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 }
