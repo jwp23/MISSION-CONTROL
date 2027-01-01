@@ -1,8 +1,10 @@
 import { formatCost, formatCount, formatDuration, formatPercent } from "./format.mjs";
-import { figureText } from "./selection-figures.mjs";
+import { figureText, machineChoices } from "./selection-figures.mjs";
 import { BeadCost } from "./bead-numbers.js";
 
 export function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
+  const machineNames = machineChoices(machines, selectedMachine);
+
   return (
     <div className="top-bar">
       <span className="top-bar-title">CC-MISSION-CONTROL</span>
@@ -46,10 +48,10 @@ export function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, w
             {timeRange.from} → {timeRange.to} ✕
           </button>
         )}
-        {machines.length > 0 && (
+        {machineNames.length > 0 && (
           <select className="machine-select" value={selectedMachine || ''} onChange={(e) => onSelectMachine(e.target.value || null)} title="Scope the dashboard to one machine">
             <option value="">All machines</option>
-            {machines.map(m => <option key={m.machine} value={m.machine}>{m.machine}</option>)}
+            {machineNames.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         )}
         <button

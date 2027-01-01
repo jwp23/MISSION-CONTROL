@@ -1,9 +1,9 @@
-const { test, before } = require('node:test');
+const { test, before, mock } = require('node:test');
 const assert = require('node:assert/strict');
 
-let selectionLoads, failedFigures, figureText, manualTimeText;
+let selectionLoads, failedFigures, figureText, manualTimeText, machineChoices;
 before(async () => {
-  ({ selectionLoads, failedFigures, figureText, manualTimeText } = await import('../public/selection-figures.mjs'));
+  ({ selectionLoads, failedFigures, figureText, manualTimeText, machineChoices } = await import('../public/selection-figures.mjs'));
 });
 
 // What a selection's loads put on screen, and a request for it that is answered by hand
@@ -55,6 +55,28 @@ test('a failure that comes after the selection changed does not mark the new one
   assert.deepEqual(s.seen, []);
 });
 
+test('data that cannot be shown counts as a failed load', async () => {
+  const s = shown();
+  selectionLoads().load(s.request, () => { throw new TypeError('data.some is not a function'); }, s.onFailed);
+  s.resolve({});
+  await settled();
+  assert.deepEqual(s.seen, [['failed', 'data.some is not a function']]);
+});
+
+test('an error in showing the failure is logged', async () => {
+  const s = shown();
+  const error = new Error('cannot show it');
+  const log = mock.method(console, 'error', () => {});
+  try {
+    selectionLoads().load(s.request, s.onData, () => { throw error; });
+    s.reject(new Error('HTTP 500'));
+    await settled();
+    assert.deepEqual(log.mock.calls.map((c) => c.arguments), [[error]]);
+  } finally {
+    log.mock.restore();
+  }
+});
+
 test('failed figures keep none of the previous ones, only the local machine', () => {
   assert.deepEqual(failedFigures({ sessionCount: 22, totalCost: 5, localMachine: 'desk' }),
     { error: true, localMachine: 'desk' });
@@ -92,4 +114,20 @@ test('time by hand is a dash when the time saved is unknown or the figures faile
 
 test('time by hand is zero before the figures arrive', () => {
   assert.equal(manualTimeText({}, plain), '0ms');
+});
+
+const rows = (...names) => names.map((machine) => ({ machine, sessionCount: 1 }));
+
+test('the machines to choose from are those with sessions in the selection', () => {
+  assert.deepEqual(machineChoices(rows('desk', 'laptop'), null), ['desk', 'laptop']);
+  assert.deepEqual(machineChoices(rows('desk', 'laptop'), 'laptop'), ['desk', 'laptop']);
+  assert.deepEqual(machineChoices([], null), []);
+});
+
+test('the chosen machine stays a choice when it has no sessions in the selection', () => {
+  assert.deepEqual(machineChoices(rows('desk', 'phone'), 'laptop'), ['desk', 'laptop', 'phone']);
+});
+
+test('the chosen machine stays a choice when the machines could not be loaded', () => {
+  assert.deepEqual(machineChoices([], 'laptop'), ['laptop']);
 });

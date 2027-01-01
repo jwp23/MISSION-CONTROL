@@ -111,6 +111,8 @@ function App() {
         console.error('Failed to load projects:', err);
         setProjectsFailed(true);
         setLoading(false);
+        // The figures are loaded only for a selection, and say for themselves whether that failed
+        setSelectedProject(prev => prev ?? '__all__');
       });
     return loads.end;
   }, [selectedMachine]);

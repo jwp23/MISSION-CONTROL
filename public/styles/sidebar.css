@@ -66,6 +66,12 @@
   font-size: 12px;
 }
 
+.sidebar-load-error {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--red);
+}
+
 /* WIP count in sidebar */
 .wip-count {
   color: var(--amber);
