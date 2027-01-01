@@ -1343,7 +1343,9 @@ function App() {
   // Load projects on mount and when the machine scope changes
   useEffect(() => {
     const loads = selectionLoads();
-    loads.load(fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`).then(jsonBody),
+    loads.load(
+      fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`)
+        .then(jsonBody),
       data => {
         setProjects(data);
         setProjectsFailed(false);
@@ -1385,7 +1387,10 @@ function App() {
   useEffect(() => {
     if (!selectedProject) return;
     const loads = selectionLoads();
-    const load = (url, onData, onFailed) => loads.load(fetch(url).then(jsonBody), onData, onFailed);
+    const load = (url, onData, onFailed) => loads.load(
+      fetch(url)
+        .then(jsonBody),
+      onData, onFailed);
 
     const loadStats = (url, setData, setCost) => load(url,
       data => { setData(data); setCost(data.totalCost ?? Number.NaN); },
@@ -1425,7 +1430,9 @@ function App() {
   // the fetches above.
   useEffect(() => {
     const loads = selectionLoads();
-    const load = (url, setCost) => loads.load(fetch(url).then(jsonBody),
+    const load = (url, setCost) => loads.load(
+      fetch(url)
+        .then(jsonBody),
       data => setCost(data.totalCost ?? Number.NaN),
       err => {
         console.error(err);
