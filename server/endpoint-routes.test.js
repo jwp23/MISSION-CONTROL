@@ -177,8 +177,13 @@ describe('the session write routes', () => {
       await response.text();
     }
     assert.equal(fs.existsSync(inRoot('session-state.json')), false);
-    // Express logs the error of each
-    assert.equal((await loggedErrors()).match(/^SyntaxError: /gm).length, 2);
+    // Express logs the error of each after answering it, so the lines can still be on their way
+    const logged = () => stderr.match(/^SyntaxError: /gm)?.length ?? 0;
+    for (const deadline = Date.now() + 5000; logged() < 2 && Date.now() < deadline;) {
+      await new Promise((resolve) => { setTimeout(resolve, 10); });
+    }
+    await loggedErrors();
+    assert.equal(logged(), 2);
   });
 
   it('answer 500 when the state cannot be written', async () => {

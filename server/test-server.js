@@ -1,6 +1,7 @@
 /** Test support: the real server, run from a scratch copy of server/ with no network. */
 
 const { spawn } = require('node:child_process');
+const { randomInt } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -9,13 +10,37 @@ const path = require('node:path');
 
 const REPO = path.join(__dirname, '..');
 
+/** A listener on `port`, or null when the port is taken. */
+async function listenOn(port) {
+  const listener = net.createServer().listen(port);
+  try {
+    await once(listener, 'listening');
+    return listener;
+  } catch (err) {
+    if (err.code === 'EADDRINUSE') return null;
+    throw err;
+  }
+}
+
+/**
+ * A port for a server to take later. A port the system picks can be given out again before then,
+ * so this one comes from below that range, and no other test process gets it: each holds the
+ * listener 10000 below every port it was given until it exits.
+ */
 async function freePort() {
-  const probe = net.createServer().listen(0);
-  await once(probe, 'listening');
-  const { port } = probe.address();
-  probe.close();
-  await once(probe, 'close');
-  return port;
+  for (;;) {
+    const port = randomInt(20_000, 30_000);
+    const claim = await listenOn(port - 10_000);
+    if (!claim) continue;
+    claim.unref();
+    const probe = await listenOn(port);
+    if (probe) {
+      probe.close();
+      await once(probe, 'close');
+      return port;
+    }
+    claim.close();
+  }
 }
 
 async function getJson(port, urlPath) {
