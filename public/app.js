@@ -156,6 +156,21 @@ function useDragSelect(padL, plotW, count, onDone, { mode = 'point' } = {}) {
 }
 
 // `data` holds one point per `unit` ('day', 'week' or 'month').
+// The range being dragged out over a plot; `drag` is null when there is none.
+function DragBand({ drag, top, height }) {
+  if (!drag) return null;
+  return <rect x={Math.min(drag.x0, drag.x1)} y={top} width={Math.abs(drag.x1 - drag.x0)} height={height}
+    fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />;
+}
+
+// X-axis labels for one point per `unit`, leaving out those that would overlap.
+function PeriodLabels({ data, unit, plotW, xAt, y }) {
+  const interval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS[unit]);
+  return data.map((d, i) => i % interval === 0 && (
+    <text key={d.start} x={xAt(i)} y={y} textAnchor="middle" className="chart-label">{axisLabel(unit, d)}</text>
+  ));
+}
+
 function LineChart({ data, unit, title, onSelectRange }) {
   const [tooltip, setTooltip] = useState(null);
 
@@ -188,8 +203,6 @@ function LineChart({ data, unit, title, onSelectRange }) {
   // Y-axis ticks for tokens (kept low so the larger label font doesn't crowd gridlines)
   const yTicks = 3;
   const tokenStep = maxTokens / yTicks;
-
-  const labelInterval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS[unit]);
 
   return (
     <div className="chart-wrapper">
@@ -243,14 +256,8 @@ function LineChart({ data, unit, title, onSelectRange }) {
           />
         ))}
         {/* X-axis labels */}
-        {data.map((d, i) => (
-          i % labelInterval === 0 ? (
-            <text key={d.start} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
-              {axisLabel(unit, d)}
-            </text>
-          ) : null
-        ))}
-        {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
+        <PeriodLabels data={data} unit={unit} plotW={plotW} xAt={xAt} y={H - 5} />
+        <DragBand drag={ds.drag} top={padT} height={plotH} />
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>{tooltip.text}</ChartTooltip>
@@ -354,8 +361,6 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
   });
 
   const bands = hoverBands(data.length, padL, plotW);
-  const labelInterval = labelIntervalFor(data.length, plotW, LABEL_WIDTHS[unit]);
-
   return (
     <div className="chart-wrapper">
       <div className="chart-header">
@@ -386,14 +391,8 @@ function ModelChart({ data, unit, days, title, onSelectRange }) {
           />
         ))}
         {/* X-axis labels */}
-        {data.map((d, i) => (
-          i % labelInterval === 0 ? (
-            <text key={d.start} x={xAt(i)} y={H - 5} textAnchor="middle" className="chart-label">
-              {axisLabel(unit, d)}
-            </text>
-          ) : null
-        ))}
-        {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
+        <PeriodLabels data={data} unit={unit} plotW={plotW} xAt={xAt} y={H - 5} />
+        <DragBand drag={ds.drag} top={padT} height={plotH} />
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>
@@ -517,7 +516,7 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
             </text>
           ) : null
         ))}
-        {ds.drag && <rect x={Math.min(ds.drag.x0, ds.drag.x1)} y={padT} width={Math.abs(ds.drag.x1 - ds.drag.x0)} height={plotH} fill="var(--blue)" opacity="0.15" stroke="var(--blue)" strokeWidth="0.5" />}
+        <DragBand drag={ds.drag} top={padT} height={plotH} />
       </svg>
       {tooltip && (
         <ChartTooltip at={tooltip}>{tooltip.text}</ChartTooltip>
