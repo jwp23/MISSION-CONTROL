@@ -8,6 +8,8 @@ const FETCH_TIMEOUT_MS = 5000;
 
 let moduleHistory = null;
 let moduleHistoryPath = null;
+// A model with no rate is warned about once, not for each of its messages
+const unpricedModels = new Set();
 
 // `suffix` selects a LiteLLM price tier: '' is the base rate.
 function ratesFrom(v, suffix) {
@@ -138,7 +140,8 @@ function readHistory(file) {
 }
 
 // Pricing must never stop the server, so a seed that cannot be used or saved is
-// only logged. Without a seed nothing is saved, and the next start reads it again.
+// only logged. An unusable seed saves nothing, so a start before any refresh has
+// saved a history reads the seed again.
 function seedHistory(historyPath, seedPath) {
   let seed;
   try {
@@ -208,6 +211,7 @@ function _resetForTesting() {
   moduleHistory = null;
   moduleHistoryPath = null;
   testConfig = null;
+  unpricedModels.clear();
 }
 
 let testConfig = null;
@@ -225,7 +229,10 @@ function getPricing(model, timestampMs) {
   const history = moduleHistory ?? init({});
   const resolved = resolvePricing(history, model, timestampMs);
   if (resolved) return resolved;
-  console.warn(`pricing: no rate for model "${model}", falling back to sonnet/$0`);
+  if (!unpricedModels.has(model)) {
+    unpricedModels.add(model);
+    console.warn(`pricing: no rate for model "${model}", falling back to sonnet/$0`);
+  }
   const latest = history.entries[history.entries.length - 1];
   return latest?.prices['claude-sonnet-5'] || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 }

@@ -368,6 +368,22 @@ describe('init without a usable seed', () => {
     });
   }
 
+  it('warns once for each model that has no rate', (t) => {
+    const paths = scratch(t);
+    t.mock.method(console, 'log', () => {});
+    const warn = t.mock.method(console, 'warn', () => {});
+    init(paths);
+
+    for (const model of ['claude-opus-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-sonnet-5']) {
+      assert.deepEqual(getPricing(model, null), FREE);
+    }
+
+    assert.deepEqual(logged(warn), [
+      'pricing: no rate for model "claude-opus-5", falling back to sonnet/$0',
+      'pricing: no rate for model "claude-sonnet-5", falling back to sonnet/$0',
+    ]);
+  });
+
   it('prices messages of any date once a refresh succeeds, and saves the prices', async (t) => {
     const paths = scratch(t);
     t.mock.method(console, 'log', () => {});
