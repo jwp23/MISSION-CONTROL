@@ -162,6 +162,32 @@ describe('init and refresh', () => {
       stalled.close();
     }
   });
+  describe('a response that prices no Claude model', () => {
+    const responses = {
+      'an empty object': {},
+      'null': null,
+      'only other providers': { 'gpt-x': { litellm_provider: 'openai', input_cost_per_token: 1e-6, output_cost_per_token: 1e-6 } },
+      'Claude models without rates': { 'claude-opus-5': { litellm_provider: 'anthropic' } },
+    };
+    for (const [name, body] of Object.entries(responses)) {
+      it(`keeps the last known prices and logs it: ${name}`, async (t) => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-empty-'));
+        t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+        const historyPath = path.join(dir, 'history.json');
+        const known = { entries: [{ effectiveFrom: '2025-01-01', prices: { 'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } }] };
+        fs.writeFileSync(historyPath, JSON.stringify(known));
+        init({ historyPath });
+        const log = t.mock.method(console, 'log', () => {});
+
+        assert.equal(await refresh(async () => ({ ok: true, json: async () => body })), false);
+
+        assert.deepEqual(log.mock.calls.map(c => c.arguments), [['pricing: using last known prices (no Claude prices in the response)']]);
+        assert.deepEqual(getHistory(), known);
+        assert.deepEqual(JSON.parse(fs.readFileSync(historyPath, 'utf-8')), known);
+        assert.equal(resolvePricing(getHistory(), 'claude-opus-5', Date.now()).input, 5);
+      });
+    }
+  });
   it('re-seeds and does not throw when the history file is corrupt', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-corrupt-'));
     const seedPath = path.join(dir, 'seed.json');

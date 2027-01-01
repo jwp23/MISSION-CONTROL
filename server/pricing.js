@@ -162,6 +162,8 @@ async function refresh(fetchFn = global.fetch, timeoutMs = FETCH_TIMEOUT_MS) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const normalized = normalizeLitellm(json);
+    // While an empty snapshot is the latest one, messages cost $0
+    if (!Object.keys(normalized).length) throw new Error('no Claude prices in the response');
     const today = new Date().toISOString().slice(0, 10);
     const changed = appendIfChanged(moduleHistory, normalized, today);
     if (changed) {
