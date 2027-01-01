@@ -332,7 +332,11 @@ describe('a server with no price history and a corrupt seed', () => {
     server.stderr.on('data', (chunk) => { stderr += chunk; });
   }
 
-  const costs = async () => (await getJson(port, '/api/sessions')).rows.map((r) => r.totalCost);
+  // The project list waits for the refresh, and so for any recalculation
+  const costs = async () => {
+    await getJson(port, '/api/projects');
+    return (await getJson(port, '/api/sessions')).rows.map((r) => r.totalCost);
+  };
   const historyFile = () => path.join(root, 'pricing-history.json');
 
   it('runs without prices, then corrects the stored costs once they can be fetched', async () => {
