@@ -31,6 +31,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 - Messages from a model that the price source has stopped listing, such as Claude Opus 4.1, are priced at its last listed rates instead of Sonnet 5's or an older version's. Stored costs are corrected at the first start after the upgrade.
 - A dated model id is no longer priced as a newer version whose number its date starts with (`claude-fable-5-20260601` as Fable 5.2), nor a version such as 4.10 as 4.1.
+- Est. Manual in the rollup uses the configured time-saved multiplier. It was always eight times Claude Time.
 - A price response with no Claude prices is logged and ignored. It was saved as an empty snapshot, which costed later messages at $0.
 - Without a saved price history, Claude Opus and Sonnet 5.5 and 5.6, and Fable and Mythos 5.1 and 5.2, are priced at their own rates instead of an older version's.
 - Without a saved price history, Claude Haiku 5.5 is priced at its own rates, over-100k tier included, instead of Sonnet 5 rates with a warning.

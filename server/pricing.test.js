@@ -124,6 +124,27 @@ describe('resolvePricing', () => {
       assert.deepEqual(resolvePricing(h, 'claude-opus-4-1', inMonth(3)), rate(12));
     });
 
+    it('follows its undated name while only that is listed', () => {
+      const dated = 'claude-haiku-4-5-20251001';
+      const tiered = { ...rate(3), above100k: rate(6) };
+      const h = history(
+        { 'claude-haiku-4-5': rate(1), [dated]: rate(1) },
+        { 'claude-haiku-4-5': rate(2) },
+        { 'claude-haiku-4-5': rate(3) },
+        { 'claude-haiku-4-5': tiered },
+        {}
+      );
+      assert.deepEqual(resolvePricing(h, dated, inMonth(1)), rate(1));
+      assert.deepEqual(resolvePricing(h, dated, inMonth(2)), rate(2));
+      assert.deepEqual(resolvePricing(h, dated, inMonth(3)), tiered);
+      assert.deepEqual(resolvePricing(h, dated, null), tiered);
+    });
+
+    it('takes the rates of its dated id over those of its undated name while both are listed', () => {
+      const h = history({ 'claude-haiku-4-5': rate(2), 'claude-haiku-4-5-20251001': rate(1) });
+      assert.deepEqual(resolvePricing(h, 'claude-haiku-4-5-20251001', null), rate(1));
+    });
+
     it('does not take the over-100k tier of an older version with the same base rates', () => {
       const h = history({ 'claude-sonnet-5-5': rate(2) }, { 'claude-sonnet-5': { ...rate(2), above100k: rate(4) } });
       assert.deepEqual(resolvePricing(h, 'claude-sonnet-5-5', inMonth(1)), rate(2));

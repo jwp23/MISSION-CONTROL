@@ -86,13 +86,19 @@ function listedName(entries, model) {
   return name;
 }
 
+// A dated id and its undated name are one model, so a snapshot that lists only
+// the undated name prices both.
+function listedRates(prices, name) {
+  return prices[name] ?? prices[name.replace(/-\d{8}$/, '')];
+}
+
 // A model that is no longer listed keeps its last rates. One can also be in use
 // before it is listed, and then takes its first.
 function ratesInForce(entries, entry, name) {
   const next = entries.indexOf(entry) + 1;
-  const isListed = (e) => e.prices[name];
+  const isListed = (e) => listedRates(e.prices, name);
   const listing = entries.slice(0, next).findLast(isListed) ?? entries.slice(next).find(isListed);
-  return listing.prices[name];
+  return listedRates(listing.prices, name);
 }
 
 function hasSameBaseRates(a, b) {
@@ -104,7 +110,7 @@ function hasSameBaseRates(a, b) {
 function withLaterTier(entries, entry, name, rates) {
   if (rates.above100k) return rates;
   for (const later of entries.slice(entries.indexOf(entry) + 1)) {
-    const next = later.prices[name];
+    const next = listedRates(later.prices, name);
     if (next?.above100k && hasSameBaseRates(rates, next)) return { ...rates, above100k: next.above100k };
   }
   return rates;
