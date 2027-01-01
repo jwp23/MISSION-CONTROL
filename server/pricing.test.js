@@ -100,6 +100,29 @@ describe('resolvePricing', () => {
   });
 });
 
+describe('the shipped seed', () => {
+  const seed = require('./pricing-seed.json');
+  // Input, output, cache read and five-minute cache write, from Anthropic's pricing page
+  const published = {
+    'claude-opus-5-6': [4, 20, 0.2, 5],
+    'claude-opus-5-5': [4, 20, 0.2, 5],
+    'claude-sonnet-5-6': [2, 10, 0.1, 2.5],
+    'claude-sonnet-5-5': [2, 10, 0.1, 2.5],
+    'claude-fable-5-2': [8, 40, 0.2, 10],
+    'claude-fable-5-1': [10, 50, 0.25, 12.5],
+    'claude-mythos-5-2': [8, 40, 0.2, 10],
+    'claude-mythos-5-1': [10, 50, 0.25, 12.5],
+  };
+  for (const [model, expected] of Object.entries(published)) {
+    it(`prices ${model} at its own rates, not an older version's`, () => {
+      const { input, output, cacheRead, cacheWrite, above100k } = resolvePricing(seed, model, Date.parse('2026-12-31'));
+      const actual = [input, output, cacheRead, cacheWrite];
+      assert.ok(actual.every((rate, i) => Math.abs(rate - expected[i]) < 1e-12), `${actual} != ${expected}`);
+      assert.equal(above100k, undefined);
+    });
+  }
+});
+
 describe('matchConfigPricing', () => {
   const table = {
     'claude-sonnet-5': { input: 9, output: 9, cacheRead: 9, cacheWrite: 9 },
