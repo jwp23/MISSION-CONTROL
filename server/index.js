@@ -10,6 +10,7 @@ const beads = require('./beads');
 const { shareRunning } = require('./session-scan');
 const { parsePageQuery, PageQueryError } = require('./session-page');
 const planUsage = require('./plan-usage');
+const { serveJsx } = require('./jsx');
 
 const app = express();
 app.disable('x-powered-by');
@@ -19,7 +20,9 @@ app.use((req, res, next) => {
   res.status(403).json({ error: 'Forbidden host' });
 });
 app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
+const publicDir = path.join(__dirname, '..', 'public');
+app.use(serveJsx(publicDir));
+app.use(express.static(publicDir));
 
 // Load config and session state on startup
 config.load();
