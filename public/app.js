@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { accessNotice } from "./access-notice.mjs";
 import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
+import { clickableProps } from "./clickable-props.mjs";
+import { formatCost, formatCount, formatDate, formatDuration, formatPercent, formatShare, formatTokens } from "./format.mjs";
 import { jsonBody } from "./json-body.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
@@ -10,59 +12,6 @@ import { failedFigures, figureText, selectionLoads } from "./selection-figures.m
 import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
 
 // --- Utility Functions ---
-
-function formatTokens(n) {
-  if (!n) return '0';
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K';
-  return n.toString();
-}
-
-function formatCost(n) {
-  if (!n) return '$0.00';
-  if (n >= 100) return '$' + n.toFixed(0);
-  return '$' + n.toFixed(2);
-}
-
-function formatCount(n) {
-  return n || 0;
-}
-
-function formatDuration(ms) {
-  if (!ms) return '0m';
-  const totalMin = Math.round(ms / 60000);
-  if (totalMin < 60) return totalMin + 'm';
-  const hours = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  if (mins === 0) return hours + 'h';
-  return hours + 'h ' + mins + 'm';
-}
-
-function formatDate(ts) {
-  if (!ts) return '-';
-  const d = new Date(ts);
-  const month = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  const hours = d.getHours().toString().padStart(2, '0');
-  const mins = d.getMinutes().toString().padStart(2, '0');
-  return `${d.getFullYear()}-${month}-${day} ${hours}:${mins}`;
-}
-
-// Accessibility props for clickable non-form elements: keyboard activation +
-// button role so they work for screen readers and tabbing.
-function clickableProps(onActivate) {
-  return {
-    role: 'button',
-    tabIndex: 0,
-    onClick: onActivate,
-    onKeyDown: (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        onActivate(e);
-      }
-    },
-  };
-}
 
 // Collapsed state of a panel, remembered across reloads under `key`.
 // `defaultCollapsed` is called when nothing is stored yet.
@@ -116,10 +65,6 @@ function ChartTooltip({ at, children }) {
     el.style.top = `${Math.max(0, Math.min(at.y - 30, window.innerHeight - height))}px`;
   });
   return <div className="chart-tooltip" ref={ref}>{children}</div>;
-}
-
-function formatShare(share) {
-  return share < 1 ? '<1%' : `${share.toFixed(0)}%`;
 }
 
 // mode 'point' maps x to the nearest of `count` evenly-spaced points (plotW / (count-1)
@@ -624,10 +569,6 @@ function AccessSnackbar({ notice, onDismiss }) {
       <button type="button" className="snackbar-dismiss" aria-label="Dismiss" onClick={onDismiss}>✕</button>
     </output>
   );
-}
-
-function formatPercent(value) {
-  return value == null ? '–' : `${Math.round(value)}%`;
 }
 
 function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
