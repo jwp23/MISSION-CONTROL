@@ -63,6 +63,16 @@ describe('GET /api/active', () => {
   });
 });
 
+describe('GET /api/beads', () => {
+  it('answers 200 with no counts when no project has beads', async () => {
+    await start();
+
+    assert.deepEqual(await request('GET', '/api/beads'),
+      [200, { hasBeads: false, created: 0, closed: 0, machine: null, failed: [] }]);
+    assert.equal(await loggedErrors(), '');
+  });
+});
+
 describe('GET /api/plan-usage and GET /api/unreadable', () => {
   it('give null and no paths when there is nothing to report', async () => {
     await start();
@@ -158,7 +168,8 @@ describe('the session write routes', () => {
   });
 
   it('answer 400 to a body that is not JSON', async () => {
-    await start();
+    // Express logs no errors under NODE_ENV=test, which the tests may be run with
+    await start({ env: { NODE_ENV: 'development' } });
     for (const urlPath of [STATUS, SUMMARY]) {
       const response = await fetch(`http://127.0.0.1:${port}${urlPath}`,
         { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{oops' });
@@ -187,12 +198,13 @@ describe('POST /api/restore/:id', () => {
 
   /** An executable on the server's PATH that runs `code` under Node. */
   const stub = (name, code) =>
-    fs.writeFileSync(inRoot('bin', name), `#!${process.execPath}\n${code}\n`, { mode: 0o755 });
+    fs.writeFileSync(inRoot('bin', name), `#!${process.execPath}\n${code}\n`, { mode: 0o700 });
 
   /**
    * A server configured for `terminal`, whose PATH holds only stubs, so that no
    * real terminal can be found. With `installed`, the terminal is a stub that
-   * records its arguments.
+   * records its arguments. The server notes each command it spawns before
+   * spawning it, so the note is there as soon as the request is answered.
    */
   async function startWithTerminal(terminal, { installed = true } = {}) {
     configure({ terminal });
@@ -204,8 +216,18 @@ process.exit(require('node:fs').existsSync(path.join(__dirname, process.argv[2])
 fs.writeFileSync(__filename + '.tmp', JSON.stringify(process.argv.slice(2)));
 fs.renameSync(__filename + '.tmp', __filename + '.args');`);
     }
+    fs.appendFileSync(inRoot('no-network.js'), `
+      const childProcess = require('node:child_process');
+      const { spawn } = childProcess;
+      childProcess.spawn = (command, ...rest) => {
+        require('node:fs').appendFileSync(${JSON.stringify(inRoot('spawned'))}, command + '\\n');
+        return spawn(command, ...rest);
+      };
+`);
     await start({ env: { PATH: inRoot('bin') } });
   }
+
+  const spawned = () => (fs.existsSync(inRoot('spawned')) ? fs.readFileSync(inRoot('spawned'), 'utf8') : '');
 
   /** The arguments the terminal stub was run with, once it has recorded them. */
   async function launchedWith(terminal) {
@@ -222,6 +244,7 @@ fs.renameSync(__filename + '.tmp', __filename + '.args');`);
 
     assert.deepEqual(await request('POST', RESTORE, { cwd: '/tmp/demo' }),
       [200, { success: true, sessionId: 'abc', cwd: '/tmp/demo', partial: false }]);
+    assert.equal(spawned(), 'alacritty\n');
     assert.deepEqual(await launchedWith('alacritty'), ['-e', 'bash', '-c', "cd '/tmp/demo' && exec claude --resume 'abc'"]);
     assert.equal(await loggedErrors(), '');
   });
@@ -241,7 +264,7 @@ fs.renameSync(__filename + '.tmp', __filename + '.args');`);
     for (const body of [{}, { cwd: '' }, undefined]) {
       assert.deepEqual(await request('POST', RESTORE, body), [400, { error: 'cwd is required' }], JSON.stringify(body));
     }
-    assert.equal(fs.existsSync(inRoot('bin', 'alacritty.args')), false);
+    assert.equal(spawned(), '');
   });
 
   it('answers 500 when the terminal is not installed', async () => {
@@ -278,9 +301,12 @@ describe('a server whose sessions and running processes cannot be read', () => {
     await start();
     const unbuilt = { error: 'The sessions could not be read. The server log says why.' };
 
-    for (const urlPath of ['/api/machines', '/api/duplicates', '/api/sessions/ok', '/api/usage-stats', '/api/monthly-stats']) {
+    for (const urlPath of ['/api/sessions', '/api/sessions/ok', '/api/machines', '/api/duplicates', '/api/stats',
+      '/api/usage-stats', '/api/monthly-stats', '/api/wip', '/api/beads']) {
       assert.deepEqual(await request('GET', urlPath), [500, unbuilt], urlPath);
     }
+    // The project list waits for a scan of its own, and gives that scan's error
+    assert.deepEqual(await request('GET', '/api/projects'), [500, { error: 'EIO: i/o error' }]);
     assert.deepEqual(await request('POST', '/api/restore/ok', { cwd: '/tmp/ok' }), [500, unbuilt]);
     assert.deepEqual(await request('GET', '/api/active'), [500, { error: 'EIO: i/o error' }]);
     assert.match(await loggedErrors(), /^(Failed to scan sessions: EIO: i\/o error\n)+$/);
