@@ -116,6 +116,14 @@ describe('config.save', () => {
       assert.equal(readJson(target).terminal, 'kitty');
     });
 
+    it('gives the error of the file system for a link that leads back to itself', () => {
+      config.get();
+      fs.rmSync(target);
+      fs.symlinkSync(configPath, target);
+
+      assert.throws(() => config.save({ terminal: 'kitty' }), { code: 'ELOOP' });
+    });
+
     it('leaves the file it points to whole when a write fails part way', () => {
       const before = fs.readFileSync(target, 'utf8');
 

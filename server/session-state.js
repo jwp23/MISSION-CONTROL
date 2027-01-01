@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { writeJson, writeTmp } = require('./atomic-json');
+const { linkTarget, writeJson, writeTmp } = require('./atomic-json');
 
 const STATE_PATH = path.join(__dirname, '..', 'session-state.json');
 
@@ -36,10 +36,10 @@ function parseState(text) {
   };
 }
 
-/** Move the state file out of the way of later saves, and say why. */
-function setAside(why) {
-  const backupPath = `${loadedPath}.corrupt-${Date.now()}`;
-  fs.renameSync(loadedPath, backupPath);
+/** Move the state in `file`, where `loadedPath` leads, out of the way of later saves, and say why. */
+function setAside(file, why) {
+  const backupPath = `${file}.corrupt-${Date.now()}`;
+  fs.renameSync(file, backupPath);
   console.warn(`session-state: ${loadedPath} ${why} moved to ${backupPath}`);
 }
 
@@ -60,13 +60,14 @@ function load(statePath = STATE_PATH) {
     return state;
   }
   const parsed = parseState(text);
+  const file = linkTarget(loadedPath); // a symlink stays where it is
   if (!parsed) {
-    setAside('is corrupt,');
+    setAside(file, 'is corrupt,');
   } else if (parsed.malformed > 0) {
     // Written before the file is set aside, so a failed write leaves the file where it is
-    const tmpPath = writeTmp(loadedPath, parsed.state);
-    setAside(`has ${parsed.malformed} malformed ${parsed.malformed === 1 ? 'entry' : 'entries'}, left out;`);
-    fs.renameSync(tmpPath, loadedPath);
+    const tmpPath = writeTmp(file, parsed.state);
+    setAside(file, `has ${parsed.malformed} malformed ${parsed.malformed === 1 ? 'entry' : 'entries'}, left out;`);
+    fs.renameSync(tmpPath, file);
   }
   state = parsed?.state ?? { sessions: sessionMap() };
   return state;

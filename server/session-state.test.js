@@ -136,6 +136,33 @@ describe('session state', () => {
     });
   }
 
+  for (const [name, content, kept] of [
+    ['with a malformed entry', '{"sessions":{"bad":null,"s1":{"status":"wip"}}}', ['s1', 's2']],
+    ['that is corrupt', '{"sessions":', ['s2']]
+  ]) {
+    it(`keeps the link to a symlinked state file ${name}`, () => {
+      const target = path.join(dir, 'elsewhere', 'state.json');
+      fs.mkdirSync(path.dirname(target));
+      fs.writeFileSync(target, content);
+      fs.symlinkSync(target, statePath);
+      const log = mock.method(console, 'warn', () => {});
+      try {
+        sessionState.load(statePath);
+        sessionState.setStatus('s2', 'wip');
+      } finally {
+        log.mock.restore();
+      }
+
+      assert.equal(fs.lstatSync(statePath).isSymbolicLink(), true);
+      assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(target, 'utf8')).sessions), kept);
+      const [backup, ...others] = fs.readdirSync(path.dirname(target)).filter((f) => f !== 'state.json');
+      assert.deepEqual(others, []);
+      assert.match(backup, /^state\.json\.corrupt-\d+$/);
+      assert.equal(fs.readFileSync(path.join(dir, 'elsewhere', backup), 'utf8'), content);
+      assert.equal(log.mock.callCount(), 1);
+    });
+  }
+
   it('throws on a state file it cannot read, rather than treating it as empty', () => {
     fs.mkdirSync(statePath);
 

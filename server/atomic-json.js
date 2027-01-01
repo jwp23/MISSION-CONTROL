@@ -27,9 +27,13 @@ function writeTmp(file, value) {
   return tmpPath;
 }
 
-/** The file that `file` stands for when it is a symlink, which need not exist; else `file` itself. */
+/**
+ * The file that `file` stands for when it is a symlink, which need not exist; else `file` itself.
+ * Throws ELOOP when the links lead round in a circle.
+ */
 function linkTarget(file) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return file;
+  fs.statSync(file, { throwIfNoEntry: false }); // follows every link, so it finds a circle
   return linkTarget(path.resolve(fs.realpathSync(path.dirname(file)), fs.readlinkSync(file)));
 }
 
@@ -45,4 +49,4 @@ function writeJson(file, value) {
   }
 }
 
-module.exports = { writeJson, writeTmp };
+module.exports = { linkTarget, writeJson, writeTmp };
