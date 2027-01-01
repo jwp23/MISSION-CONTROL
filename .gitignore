@@ -35,7 +35,7 @@ session-index.db*
 pricing-history.json
 
 # Local config (copy config.example.json to config.json and customize)
-config.json
+config.json*
 
 # Personal context (optional, not required to run)
 .claude/me.md

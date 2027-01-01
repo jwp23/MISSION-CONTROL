@@ -136,6 +136,33 @@ describe('session state', () => {
     });
   }
 
+  for (const [name, content, kept] of [
+    ['with a malformed entry', '{"sessions":{"bad":null,"s1":{"status":"wip"}}}', ['s1', 's2']],
+    ['that is corrupt', '{"sessions":', ['s2']]
+  ]) {
+    it(`keeps the link to a symlinked state file ${name}`, () => {
+      const target = path.join(dir, 'elsewhere', 'state.json');
+      fs.mkdirSync(path.dirname(target));
+      fs.writeFileSync(target, content);
+      fs.symlinkSync(target, statePath);
+      const log = mock.method(console, 'warn', () => {});
+      try {
+        sessionState.load(statePath);
+        sessionState.setStatus('s2', 'wip');
+      } finally {
+        log.mock.restore();
+      }
+
+      assert.equal(fs.lstatSync(statePath).isSymbolicLink(), true);
+      assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(target, 'utf8')).sessions), kept);
+      const [backup, ...others] = fs.readdirSync(path.dirname(target)).filter((f) => f !== 'state.json');
+      assert.deepEqual(others, []);
+      assert.match(backup, /^state\.json\.corrupt-\d+$/);
+      assert.equal(fs.readFileSync(path.join(dir, 'elsewhere', backup), 'utf8'), content);
+      assert.equal(log.mock.callCount(), 1);
+    });
+  }
+
   it('throws on a state file it cannot read, rather than treating it as empty', () => {
     fs.mkdirSync(statePath);
 
@@ -158,5 +185,53 @@ describe('session state', () => {
     sessionState.load(statePath);
 
     assert.equal(sessionState.getSummary('s1'), 'Edited');
+  });
+
+  /** Runs `change`, which must fail because nothing can be written. */
+  function failToSave(change) {
+    const write = mock.method(fs, 'writeFileSync', () => { throw new Error('ENOSPC'); });
+    try {
+      assert.throws(change, /ENOSPC/);
+    } finally {
+      write.mock.restore();
+    }
+  }
+
+  for (const [name, change] of [
+    ['marks a session', () => sessionState.setStatus('new', 'wip')],
+    ['changes a mark', () => sessionState.setStatus('marked', 'complete')],
+    ['removes a mark', () => sessionState.setStatus('marked', null)],
+    ['removes a mark beside a summary', () => sessionState.setStatus('both', null)],
+    ['adds the first summary of a session', () => sessionState.setSummary('new', 'More')],
+    ['adds a summary to a mark', () => sessionState.setSummary('marked', 'More')],
+    ['changes a summary', () => sessionState.setSummary('both', 'More')]
+  ]) {
+    it(`keeps the state as it was when a save that ${name} fails`, () => {
+      sessionState.setStatus('marked', 'wip', 'n');
+      sessionState.setStatus('both', 'wip', 'n');
+      sessionState.setSummary('both', 'Edited');
+      const before = structuredClone({ ...sessionState.get().sessions });
+
+      failToSave(change);
+
+      assert.deepEqual({ ...sessionState.get().sessions }, before);
+    });
+  }
+
+  it('keeps the state and the file as they were when a load cannot save without the malformed entries', () => {
+    sessionState.setStatus('s1', 'wip');
+    const content = JSON.stringify({ sessions: { bad: null, s2: { status: 'wip' } } });
+    fs.writeFileSync(statePath, content);
+    const log = mock.method(console, 'warn', () => {});
+    try {
+      failToSave(() => sessionState.load(statePath));
+
+      assert.deepEqual(Object.keys(sessionState.get().sessions), ['s1']);
+      assert.equal(fs.readFileSync(statePath, 'utf8'), content);
+      assert.deepEqual(backups(), []);
+      assert.equal(log.mock.callCount(), 0);
+    } finally {
+      log.mock.restore();
+    }
   });
 });

@@ -1,8 +1,10 @@
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 
-let createSessionList, measuredText, wipCountsByProject;
-before(async () => { ({ createSessionList, measuredText, wipCountsByProject } = await import('../public/session-list.mjs')); });
+let createSessionList, measuredText, wipCountsByProject, wipTotalText;
+before(async () => {
+  ({ createSessionList, measuredText, wipCountsByProject, wipTotalText } = await import('../public/session-list.mjs'));
+});
 
 const row = (sessionId, over = {}) => ({ sessionId, status: null, summary: sessionId, ...over });
 const ids = (state) => state.rows.map((r) => r.sessionId);
@@ -188,6 +190,19 @@ describe('wipCountsByProject', () => {
   it('counts one machine when one is given', () => {
     assert.deepEqual(wipCountsByProject(wip, 'laptop'), { 'work/one': 1, 'work/two': 1 });
     assert.deepEqual(wipCountsByProject(wip, 'elsewhere'), {});
+  });
+});
+
+describe('WIP marks that could not be loaded', () => {
+  it('count in no project', () => {
+    assert.deepEqual(wipCountsByProject(null, null), {});
+    assert.deepEqual(wipCountsByProject(null, 'laptop'), {});
+  });
+
+  it('have a dash for their total, which is left out only when it is zero', () => {
+    assert.equal(wipTotalText(null), ' (—)');
+    assert.equal(wipTotalText({}), '');
+    assert.equal(wipTotalText({ a: { status: 'wip' }, b: { status: 'wip' } }), ' (2)');
   });
 });
 

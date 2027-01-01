@@ -239,8 +239,14 @@ app.get('/api/config', (req, res) => {
   res.json(config.get());
 });
 
+/** Whether `value` can turn a session's duration into an estimate of the manual time. */
+const isUsableMultiplier = (value) => Number.isFinite(value) && value > 0;
+
 app.put('/api/config', (req, res) => {
   try {
+    if (Object.hasOwn(req.body, 'timeSaved') && !isUsableMultiplier(req.body.timeSaved?.multiplier)) {
+      return res.status(400).json({ error: 'timeSaved.multiplier must be a number above 0' });
+    }
     const updated = config.save(req.body);
     res.json(updated);
   } catch (err) {
@@ -252,10 +258,11 @@ app.put('/api/config', (req, res) => {
 app.put('/api/sessions/:sessionId/status', (req, res) => {
   try {
     const { status, note } = req.body;
-    if (status && !['wip', 'complete'].includes(status)) {
+    // A missing status is refused too: only an explicit null clears the mark
+    if (![null, 'wip', 'complete'].includes(status)) {
       return res.status(400).json({ error: 'Status must be "wip", "complete", or null' });
     }
-    const result = sessionState.setStatus(req.params.sessionId, status || null, note);
+    const result = sessionState.setStatus(req.params.sessionId, status, note);
     res.json({ sessionId: req.params.sessionId, ...result });
   } catch (err) {
     res.status(500).json({ error: err.message });

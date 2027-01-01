@@ -60,13 +60,14 @@ Frontend is `public/`; stylesheets are `public/styles/`.
 | On screen / behaviour | Scripts in `public/` | Styles in `public/styles/` |
 |---|---|---|
 | Page layout, app state, what is fetched and when, search delay, Esc clears the time range | `app.js` (entry point) | `base.css` (colour variables, body) |
-| Top bar: headline figures, plan usage, time-range chip, machine picker, WIP filter button, search box | `top-bar.js` | `top-bar.css` |
+| Top bar: headline figures, plan usage, time-range chip, machine picker, WIP filter button, search box | `top-bar.js`; WIP total in `session-list.mjs` | `top-bar.css` |
 | Project sidebar, active-project dots, WIP counts | `sidebar.js`; counting in `session-list.mjs` | `sidebar.css` (also `.main-layout`) |
 | Heading above the sessions table (title, totals, fold/unfold) | `content-header.js` | `content-area.css`; its arrow is in `charts.css` |
 | Sessions table: sorting headers, loading more, retry | `session-table.js`, `sessions-pane.js`; paging in `session-list.mjs` | `session-table.css` (column widths; which columns hide on narrow windows) |
 | Table columns and what each cell shows | `session-columns.js` (`COLUMNS`) | `session-row-cells.css`, `session-table.css` |
-| WIP mark (`StatusDot`, including its save request) | `session-columns.js` | `session-row-cells.css` |
-| Editing a summary | `session-columns.js` (`EditableSummary`); save request in `sessions-pane.js` | `session-row-cells.css` |
+| WIP mark (`StatusDot`) | `session-columns.js` | `session-row-cells.css` |
+| Editing a summary | `session-columns.js` (`EditableSummary`) | `session-row-cells.css` |
+| Saving a WIP mark or summary, and the notice when that fails | `use-session-saves.js`, `save-failure-snackbar.js`; request, order and wording in `session-saves.mjs` | `snackbar.css` |
 | Launch / Copy Cmd and session-id copy buttons | buttons in `session-columns.js`; launch request and clipboard handling for the id in `session-table.js` | `session-row-cells.css` |
 | Charts panel (ACTIVITY fold, failed chart) | `charts-panel.js` | `charts.css` |
 | Each chart | `usage-chart.js`, `model-chart.js` (and its legend), `monthly-spend-chart.js` | `charts.css` |
@@ -76,9 +77,9 @@ Frontend is `public/`; stylesheets are `public/styles/`.
 | Bead counts and $/Bead (top bar and rollup) | `bead-numbers.js`; what to show in `bead-view.mjs` | `rollup.css` (`.bead-number`) |
 | Bottom bar: active sessions | `bottom-bar.js` | `bottom-bar.css` |
 | Mirror warning (copied history) | `mirror-warning.js` | `mirror-warning.css` |
-| No-access notice | `access-snackbar.js`; wording in `access-notice.mjs` | `snackbar.css` |
+| No-access notice | `access-snackbar.js` (frame in `snackbar.js`); wording in `access-notice.mjs` | `snackbar.css` |
 | Number, cost, date and duration text | `format.mjs` | |
-| Failed or superseded loads for the current selection; estimated manual time | `selection-figures.mjs`; error answers in `json-body.mjs` | |
+| Failed or superseded loads for the current selection; estimated manual time; which machines the picker lists | `selection-figures.mjs`; error answers in `json-body.mjs` | |
 | Loading and empty text, scrollbars | | `loading-and-empty-states.css`, `scrollbar.css` |
 | Shared behaviour: keyboard-clickable elements, remembered fold state | `clickable-props.mjs`, `use-stored-collapse.js` | |
 

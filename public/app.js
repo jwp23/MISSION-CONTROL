@@ -4,9 +4,10 @@ import { accessNotice } from "./access-notice.mjs";
 import { beadView } from "./bead-view.mjs";
 import { jsonBody } from "./json-body.mjs";
 import { failedFigures, selectionLoads } from "./selection-figures.mjs";
-import { wipCountsByProject } from "./session-list.mjs";
+import { wipCountsByProject, wipTotalText } from "./session-list.mjs";
 import { ChartsPanel } from "./charts-panel.js";
 import { SessionsPane } from "./sessions-pane.js";
+import { useSessionSaves } from "./use-session-saves.js";
 import { useStoredCollapse } from "./use-stored-collapse.js";
 import { Rollup } from "./rollup.js";
 import { TopBar } from "./top-bar.js";
@@ -14,13 +15,18 @@ import { Sidebar } from "./sidebar.js";
 import { BottomBar } from "./bottom-bar.js";
 import { MirrorWarning } from "./mirror-warning.js";
 import { AccessSnackbar } from "./access-snackbar.js";
+import { SaveFailureSnackbar } from "./save-failure-snackbar.js";
 import { ContentHeader } from "./content-header.js";
 
-// All answer from the last refresh of the index, which loading the projects runs, so call only after that.
-function loadSessionHealth(setWipSessions, setDuplicates, setUnreadable) {
-  fetch('/api/wip').then(jsonBody).then(setWipSessions).catch(console.error);
-  fetch('/api/duplicates').then(jsonBody).then(setDuplicates).catch(() => setDuplicates([]));
-  fetch('/api/unreadable').then(jsonBody).then(setUnreadable).catch(console.error);
+// All answer from the last refresh of the index, which loading the projects runs, so call only
+// once that has ended. A refresh that failed leaves what was known before, or errors.
+function loadSessionHealth(loads, setWipSessions, setDuplicates, setUnreadable) {
+  loads.load(fetch('/api/wip').then(jsonBody), setWipSessions, err => {
+    console.error('Failed to load WIP marks:', err);
+    setWipSessions(null);
+  });
+  loads.load(fetch('/api/duplicates').then(jsonBody), setDuplicates, () => setDuplicates([]));
+  loads.load(fetch('/api/unreadable').then(jsonBody), setUnreadable, console.error);
 }
 
 // '' when no window is set, else a from/to query fragment prefixed with sep ('?' or '&')
@@ -38,14 +44,14 @@ function App() {
   const [stats, setStats] = useState({});
   const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
   const [monthlyStats, setMonthlyStats] = useState([]);
-  const [activeSessions, setActiveSessions] = useState([]);
+  const [activeSessions, setActiveSessions] = useState([]); // null when they could not be loaded
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchText, setSearchText] = useState(''); // searchQuery, once typing pauses
   const [sortField, setSortField] = useState('firstTimestamp');
   const [sortDir, setSortDir] = useState('desc');
   const [wipFilter, setWipFilter] = useState(false);
-  const [wipSessions, setWipSessions] = useState({});
+  const [wipSessions, setWipSessions] = useState({}); // null when they could not be loaded
   const [timeRange, setTimeRange] = useState({ from: null, to: null });
   const [beadsStats, setBeadsStats] = useState(null);
   const [globalBeads, setGlobalBeads] = useState(null);
@@ -61,6 +67,7 @@ function App() {
   const [unreadable, setUnreadable] = useState([]);
   const [dismissedPaths, setDismissedPaths] = useState([]);
   const [planUsage, setPlanUsage] = useState(null);
+  const sessionSaves = useSessionSaves();
   const [sessionsCollapsed, setSessionsCollapsed] = useStoredCollapse('sessionsCollapsed', () => true);
   const [filterShowsSessions, setFilterShowsSessions] = useState(false);
 
@@ -105,22 +112,26 @@ function App() {
         setProjectsFailed(false);
         setLoading(false);
         setSelectedProject(prev => prev && data.some(p => p.key === prev) ? prev : '__all__');
-        loadSessionHealth(setWipSessions, setDuplicates, setUnreadable);
+        loadSessionHealth(loads, setWipSessions, setDuplicates, setUnreadable);
       },
       err => {
         console.error('Failed to load projects:', err);
         setProjectsFailed(true);
         setLoading(false);
+        // The figures are loaded only for a selection, and say for themselves whether that failed
+        setSelectedProject(prev => prev ?? '__all__');
+        loadSessionHealth(loads, setWipSessions, setDuplicates, setUnreadable);
       });
     return loads.end;
   }, [selectedMachine]);
 
   // Poll active sessions
   useEffect(() => {
-    const poll = setInterval(() => {
-      fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
-    }, 5000);
-    fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
+    const loadActive = () => {
+      fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => setActiveSessions(null));
+    };
+    const poll = setInterval(loadActive, 5000);
+    loadActive();
 
     return () => clearInterval(poll);
   }, []);
@@ -227,8 +238,9 @@ function App() {
     setSortDir(dir);
   }, []);
 
-  const handleStatusChange = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
+  const handleStatusSaved = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
     setWipSessions(prev => {
+      if (prev === null) return null; // one mark says nothing of the others
       const next = { ...prev };
       if (status === 'wip') {
         next[sessionId] = { status, updatedAt: new Date().toISOString(), projectKey, machine };
@@ -240,7 +252,6 @@ function App() {
   }, []);
 
   const wipCounts = wipCountsByProject(wipSessions, selectedMachine);
-  const totalWipCount = Object.keys(wipSessions).length;
 
   const currentProject = projects.find(p => p.key === selectedProject);
 
@@ -269,7 +280,7 @@ function App() {
     content = (
       <>
         <ContentHeader title="All Projects" figures={stats} {...tableToggle} />
-        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onSave={sessionSaves.save} onStatusSaved={handleStatusSaved}
           tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
         <Rollup aggregate={stats} machines={machines}
           bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
@@ -283,7 +294,7 @@ function App() {
     content = (
       <>
         <ContentHeader title={currentProject.name} figures={figures} {...tableToggle} />
-        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onSave={sessionSaves.save} onStatusSaved={handleStatusSaved}
           tableProps={tableProps} />}
         <Rollup aggregate={figures} machines={machines}
           bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
@@ -297,7 +308,7 @@ function App() {
   return (
     <>
       <TopBar stats={stats} searchQuery={searchQuery} onSearch={(q) => applyFilters(q, wipFilter)}
-        wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipCount={totalWipCount}
+        wipFilter={wipFilter} onToggleWip={() => applyFilters(searchQuery, !wipFilter)} wipTotal={wipTotalText(wipSessions)}
         timeRange={timeRange} onClearRange={() => setTimeRange(r => (r.from || r.to) ? { from: null, to: null } : r)} bead={topBead}
         machines={machines} selectedMachine={selectedMachine} onSelectMachine={setSelectedMachine}
         planUsage={planUsage} />
@@ -310,6 +321,7 @@ function App() {
           onSelect={setSelectedProject}
           activeSessions={activeSessions}
           wipCounts={wipCounts}
+          wipFailed={wipSessions === null}
         />
         <div className="content">
           <ChartsPanel usage={usage} monthlyStats={monthlyStats} fill={!sessionsShown}
@@ -318,8 +330,11 @@ function App() {
         </div>
       </div>
       <BottomBar activeSessions={activeSessions} />
-      <AccessSnackbar notice={accessNotice(unreadable, dismissedPaths)}
-        onDismiss={() => setDismissedPaths(unreadable)} />
+      <div className="snackbars">
+        <SaveFailureSnackbar failures={sessionSaves.failures} onDismiss={sessionSaves.dismiss} />
+        <AccessSnackbar notice={accessNotice(unreadable, dismissedPaths)}
+          onDismiss={() => setDismissedPaths(unreadable)} />
+      </div>
     </>
   );
 }

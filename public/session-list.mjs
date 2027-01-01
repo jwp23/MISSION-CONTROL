@@ -59,14 +59,22 @@ export function measuredText(value, format) {
   return value === undefined ? '' : format(value);
 }
 
-// `wipSessions` is the /api/wip response. A session whose project is unknown
-// counts nowhere; a null machine counts every machine.
+// `wipSessions` is the /api/wip response, null when it could not be loaded. A session
+// whose project is unknown counts nowhere; a null machine counts every machine.
 export function wipCountsByProject(wipSessions, machine) {
   const counts = {};
-  for (const session of Object.values(wipSessions)) {
+  for (const session of Object.values(wipSessions ?? {})) {
     if (session.projectKey === null) continue;
     if (machine !== null && session.machine !== machine) continue;
     counts[session.projectKey] = (counts[session.projectKey] ?? 0) + 1;
   }
   return counts;
+}
+
+// What follows "WIP" on the filter button. Unknown marks get a dash, since no number
+// there says that nothing is marked.
+export function wipTotalText(wipSessions) {
+  if (wipSessions === null) return ' (—)';
+  const total = Object.keys(wipSessions).length;
+  return total > 0 ? ` (${total})` : '';
 }

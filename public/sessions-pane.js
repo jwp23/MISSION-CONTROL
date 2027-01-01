@@ -27,24 +27,17 @@ function useSessionList(query) {
 }
 
 // Mounted only while the table is shown, so a folded table requests and holds no rows.
-export function SessionsPane({ query, onStatusChange, tableProps }) {
+// `onSave(session, field, value, onSaved)` sends a change to the server.
+export function SessionsPane({ query, onSave, onStatusSaved, tableProps }) {
   const list = useSessionList(query);
 
-  const handleStatusChange = (session, status) => {
+  const handleStatusChange = (session, status) => onSave(session, 'status', status, () => {
     list.update(session.sessionId, { status });
-    onStatusChange(session, status);
-  };
+    onStatusSaved(session, status);
+  });
 
-  const handleSummaryEdit = (sessionId, summary) => {
-    fetch(`/api/sessions/${sessionId}/summary`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summary })
-    })
-      .then(r => r.json())
-      .then(() => list.update(sessionId, { summary }))
-      .catch(console.error);
-  };
+  const handleSummaryEdit = (session, summary) => onSave(session, 'summary', summary,
+    () => list.update(session.sessionId, { summary }));
 
   let table;
   if (list.rows.length > 0) {

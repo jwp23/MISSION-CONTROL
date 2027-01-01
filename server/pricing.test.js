@@ -452,7 +452,7 @@ describe('getPricing with lazy init', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-lazy-'));
     try {
       fs.mkdirSync(path.join(root, 'server'));
-      for (const file of ['pricing.js', 'pricing-seed.json']) {
+      for (const file of ['pricing.js', 'pricing-seed.json', 'atomic-json.js']) {
         fs.copyFileSync(path.join(__dirname, file), path.join(root, 'server', file));
       }
       const { getPricing, _setConfigForTest } = require(path.join(root, 'server', 'pricing.js'));

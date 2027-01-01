@@ -12,3 +12,7 @@
 .active-indicator {
   color: var(--green);
 }
+
+.active-load-error {
+  color: var(--red);
+}

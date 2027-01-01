@@ -16,6 +16,8 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 - Bead counts are gathered for four projects at once, with a loading mark until they arrive; a failed export shows `—` with the project's name instead of a short total. Sessions are scanned at server start.
 - WIP counts in the sidebar cover every project.
 - The unused `chokidar` dependency is removed.
+- `PUT /api/config` answers 400 to a `timeSaved` without a `multiplier` above 0. `PUT /api/sessions/:id/status` answers 400 when the status is missing, as in an empty body, which used to clear the mark; only an explicit `null` clears it.
+- `config.json` is saved by replacing it, so a save that fails part way leaves it whole. A symlink and the file's mode are kept. The folder the file is in must be writable: a writable `config.json` in a read-only folder can no longer be saved.
 - The dashboard's scripts and stylesheets are split into files named for what they hold; `CLAUDE.md` lists where things live.
 - The server transpiles the dashboard's JSX with esbuild instead of Babel in the browser (ADR-005). Run `npm install` after pulling.
 - **BREAKING:** `scanPath` is removed from `config.json`. Projects are discovered from session transcripts, not by scanning a directory; every session under `~/.claude/projects` now counts, including worktrees and sessions outside the old `scanPath`. Totals will rise on upgrade. A leftover `scanPath` key is ignored.
@@ -29,6 +31,8 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Fixed
 
+- After a failed load the dashboard shows dashes or says what could not be loaded, also on the first load: headline figures, projects, active sessions and WIP marks. They read as zero, as none, or as those of the previous machine. The machine picker stays visible and names the chosen machine while its filter is on.
+- A status or summary that could not be saved is no longer shown as saved. The saved value stays, and a notice gives the reason.
 - Messages from a model that the price source has stopped listing, such as Claude Opus 4.1, are priced at its last listed rates instead of Sonnet 5's or an older version's. Stored costs are corrected at the first start after the upgrade.
 - A dated model id is no longer priced as a newer version whose number its date starts with (`claude-fable-5-20260601` as Fable 5.2), nor a version such as 4.10 as 4.1.
 - Est. Manual in the rollup uses the configured time-saved multiplier. It was always eight times Claude Time.

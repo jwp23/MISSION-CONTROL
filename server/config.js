@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { writeJson } = require('./atomic-json');
 
 const CONFIG_PATH = path.join(__dirname, '..', 'config.json');
 const EXAMPLE_PATH = path.join(__dirname, '..', 'config.example.json');
@@ -27,7 +28,9 @@ function get() {
 function save(updates) {
   const current = get();
   const merged = { ...current, ...updates };
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2));
+  // Saving replaces the file, which would work even on one made read-only
+  if (fs.existsSync(CONFIG_PATH)) fs.accessSync(CONFIG_PATH, fs.constants.W_OK);
+  writeJson(CONFIG_PATH, merged);
   config = merged;
   return merged;
 }

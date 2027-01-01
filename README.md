@@ -206,8 +206,8 @@ All endpoints return JSON.
 | `GET` | `/api/plan-usage` | Claude plan usage (five-hour and seven-day limits) |
 | `GET` | `/api/wip` | Sessions marked as WIP, with each one's `projectKey` and `machine` |
 | `GET` | `/api/config` | Current configuration |
-| `PUT` | `/api/config` | Update configuration |
-| `PUT` | `/api/sessions/:id/status` | Set session status (wip/complete/null) |
+| `PUT` | `/api/config` | Update configuration. A `timeSaved` must have a `multiplier` above 0 |
+| `PUT` | `/api/sessions/:id/status` | Set session status (wip/complete/null); `null` clears it |
 | `PUT` | `/api/sessions/:id/summary` | Edit session summary |
 | `POST` | `/api/restore/:id` | Resume session in configured terminal |
 
