@@ -224,8 +224,9 @@ describe('init and refresh', () => {
   const path = require('node:path');
   const { init, getHistory, refresh, _resetForTesting } = require('./pricing');
 
-  it('initializes history from seed when missing and appends on refresh', async () => {
+  it('initializes history from seed when missing and appends on refresh', async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const seedPath = path.join(dir, 'seed.json');
     const historyPath = path.join(dir, 'history.json');
     fs.writeFileSync(seedPath, JSON.stringify({ entries: [{ effectiveFrom: '2025-01-01', prices: { 'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } }] }));
@@ -291,8 +292,9 @@ describe('init and refresh', () => {
       });
     }
   });
-  it('re-seeds and does not throw when the history file is corrupt', () => {
+  it('re-seeds and does not throw when the history file is corrupt', (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-corrupt-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const seedPath = path.join(dir, 'seed.json');
     const historyPath = path.join(dir, 'history.json');
     fs.writeFileSync(seedPath, JSON.stringify({ entries: [{ effectiveFrom: '2025-01-01', prices: { 'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } }] }));
@@ -317,6 +319,110 @@ describe('init and refresh', () => {
     } finally {
       log.mock.restore();
     }
+  });
+});
+
+describe('init without a usable seed', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { init, getHistory, getPricing, refresh, _resetForTesting, _setConfigForTest } = require('./pricing');
+
+  const scratch = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-unseeded-'));
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      _resetForTesting();
+    });
+    _resetForTesting();
+    _setConfigForTest({});
+    return { seedPath: path.join(dir, 'seed.json'), historyPath: path.join(dir, 'history.json') };
+  };
+  const logged = (method) => method.mock.calls.map((c) => c.arguments.join(' '));
+  const NO_SEED = /^pricing: no prices until a refresh succeeds, seed unreadable \(.+\)$/;
+  const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const fetched = async () => ({ ok: true, json: async () => ({ 'claude-opus-5': { litellm_provider: 'anthropic', input_cost_per_token: 6e-6, output_cost_per_token: 2.5e-5 } }) });
+
+  const seeds = {
+    'is missing': null,
+    'is not JSON': '{not valid json',
+    'is null': 'null',
+    'has no entry list': '{}',
+    'lists no entries': '{"entries":[]}',
+  };
+  for (const [name, content] of Object.entries(seeds)) {
+    it(`starts with no prices and saves nothing when the seed ${name}`, (t) => {
+      const paths = scratch(t);
+      if (content !== null) fs.writeFileSync(paths.seedPath, content);
+      const log = t.mock.method(console, 'log', () => {});
+      const warn = t.mock.method(console, 'warn', () => {});
+
+      init(paths);
+
+      assert.deepEqual(getHistory(), { entries: [] });
+      assert.equal(logged(log).length, 1);
+      assert.match(logged(log)[0], NO_SEED);
+      assert.deepEqual(getPricing('claude-opus-5', Date.parse('2026-01-01')), FREE);
+      assert.deepEqual(logged(warn), ['pricing: no rate for model "claude-opus-5", falling back to sonnet/$0']);
+      assert.equal(fs.existsSync(paths.historyPath), false);
+    });
+  }
+
+  it('prices messages of any date once a refresh succeeds, and saves the prices', async (t) => {
+    const paths = scratch(t);
+    t.mock.method(console, 'log', () => {});
+    init(paths);
+
+    assert.equal(await refresh(fetched), true);
+
+    assert.equal(getPricing('claude-opus-5', Date.parse('2020-01-01')).input, 6);
+    assert.equal(getPricing('claude-opus-5', null).input, 6);
+    assert.deepEqual(JSON.parse(fs.readFileSync(paths.historyPath, 'utf-8')), getHistory());
+  });
+
+  it('leaves a corrupt history file in place until a refresh replaces it', async (t) => {
+    const paths = scratch(t);
+    fs.writeFileSync(paths.historyPath, '{not valid json');
+    const log = t.mock.method(console, 'log', () => {});
+
+    init(paths);
+
+    assert.deepEqual(getHistory(), { entries: [] });
+    assert.equal(logged(log).length, 2);
+    assert.match(logged(log)[0], NO_SEED);
+    assert.equal(logged(log)[1], 'pricing: history corrupt');
+    assert.equal(fs.readFileSync(paths.historyPath, 'utf-8'), '{not valid json');
+    assert.equal(await refresh(fetched), true);
+    assert.equal(JSON.parse(fs.readFileSync(paths.historyPath, 'utf-8')).entries.length, 1);
+  });
+
+  const SEED = { entries: [{ effectiveFrom: '2025-01-01', prices: { 'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } }] };
+
+  for (const content of ['null', '{}', '{"entries":[]}']) {
+    it(`re-seeds a history file that holds ${content}`, (t) => {
+      const paths = scratch(t);
+      fs.writeFileSync(paths.seedPath, JSON.stringify(SEED));
+      fs.writeFileSync(paths.historyPath, content);
+      const log = t.mock.method(console, 'log', () => {});
+
+      init(paths);
+
+      assert.deepEqual(logged(log), ['pricing: history corrupt, re-seeded']);
+      assert.deepEqual(getHistory(), SEED);
+    });
+  }
+
+  it('uses the seed prices when the history cannot be saved', (t) => {
+    const paths = scratch(t);
+    fs.writeFileSync(paths.seedPath, JSON.stringify(SEED));
+    paths.historyPath = path.join(paths.seedPath, 'history.json'); // under a file, so unwritable
+    const log = t.mock.method(console, 'log', () => {});
+
+    init(paths);
+
+    assert.deepEqual(getHistory(), SEED);
+    assert.equal(logged(log).length, 1);
+    assert.match(logged(log)[0], /^pricing: seed prices not saved \(.+\)$/);
   });
 });
 
@@ -352,8 +458,9 @@ describe('getPricing with config override', () => {
   const path = require('node:path');
   const { getPricing, init, _resetForTesting, _setConfigForTest } = require('./pricing');
 
-  const setup = () => {
+  const setup = (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-override-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const seedPath = path.join(dir, 'seed.json');
     const historyPath = path.join(dir, 'history.json');
     fs.writeFileSync(seedPath, JSON.stringify({ entries: [{ effectiveFrom: '2025-01-01', prices: {
@@ -363,22 +470,22 @@ describe('getPricing with config override', () => {
     init({ historyPath, seedPath });
   };
 
-  it('exact match in the override table wins over history', () => {
-    setup();
+  it('exact match in the override table wins over history', (t) => {
+    setup(t);
     _setConfigForTest({ pricing: { 'claude-opus-5': { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } } });
     assert.deepEqual(getPricing('claude-opus-5', null), { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 });
     _resetForTesting();
   });
 
-  it('prefix match in the override table wins over history', () => {
-    setup();
+  it('prefix match in the override table wins over history', (t) => {
+    setup(t);
     _setConfigForTest({ pricing: { 'claude-opus-5': { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } } });
     assert.deepEqual(getPricing('claude-opus-5-20260601', null), { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 });
     _resetForTesting();
   });
 
-  it('falls through to history when the model is not in the override table', () => {
-    setup();
+  it('falls through to history when the model is not in the override table', (t) => {
+    setup(t);
     _setConfigForTest({ pricing: { 'claude-sonnet-5': { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } } });
     assert.deepEqual(getPricing('claude-opus-5', null), { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
     _resetForTesting();
