@@ -4,7 +4,7 @@ import { formatCost, formatDate, formatDuration, formatTokens } from "./format.m
 import { shortModel } from "./model-series.mjs";
 import { measuredText } from "./session-list.mjs";
 
-function StatusDot({ sessionId, status, onChange }) {
+function StatusDot({ status, onChange }) {
   const handleClick = (e) => {
     e.stopPropagation();
     // Cycle: null -> wip -> complete -> null
@@ -12,14 +12,7 @@ function StatusDot({ sessionId, status, onChange }) {
     if (!status) next = 'wip';
     else if (status === 'wip') next = 'complete';
     else next = null;
-    fetch(`/api/sessions/${sessionId}/status`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: next })
-    })
-      .then(r => r.json())
-      .then(() => onChange(next))
-      .catch(console.error);
+    onChange(next);
   };
 
   const APPEARANCE = {
@@ -34,7 +27,7 @@ function StatusDot({ sessionId, status, onChange }) {
   );
 }
 
-function EditableSummary({ sessionId, sessionName, summary, source, onSave }) {
+function EditableSummary({ sessionName, summary, source, onSave }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(summary || '');
   const inputRef = useRef(null);
@@ -47,7 +40,7 @@ function EditableSummary({ sessionId, sessionName, summary, source, onSave }) {
   const handleSave = () => {
     setEditing(false);
     if (value !== (summary || '')) {
-      onSave(sessionId, value);
+      onSave(value);
     }
   };
 
@@ -89,7 +82,7 @@ export const COLUMNS = [
   {
     key: 'status', label: '', className: 'col-status', prio: 1, sortField: null,
     render: (s, ctx) => (
-      s.sessionId && <StatusDot sessionId={s.sessionId} status={s.status} onChange={(status) => ctx.onStatusChange(s, status)} />
+      s.sessionId && <StatusDot status={s.status} onChange={(status) => ctx.onStatusChange(s, status)} />
     )
   },
   {
@@ -174,7 +167,7 @@ export const COLUMNS = [
   },
   {
     key: 'summary', label: 'Summary / Session Name', className: 'col-summary', prio: 1, sortField: 'summary',
-    render: (s, ctx) => <EditableSummary sessionId={s.sessionId} sessionName={s.sessionName} summary={s.summary} source={s.source} onSave={ctx.onSummaryEdit} />
+    render: (s, ctx) => <EditableSummary sessionName={s.sessionName} summary={s.summary} source={s.source} onSave={(summary) => ctx.onSummaryEdit(s, summary)} />
   },
   {
     key: 'model', label: 'Model', className: 'col-model', prio: 2, sortField: 'primaryModel',

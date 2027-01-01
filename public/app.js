@@ -7,6 +7,7 @@ import { failedFigures, selectionLoads } from "./selection-figures.mjs";
 import { wipCountsByProject } from "./session-list.mjs";
 import { ChartsPanel } from "./charts-panel.js";
 import { SessionsPane } from "./sessions-pane.js";
+import { useSessionSaves } from "./use-session-saves.js";
 import { useStoredCollapse } from "./use-stored-collapse.js";
 import { Rollup } from "./rollup.js";
 import { TopBar } from "./top-bar.js";
@@ -14,6 +15,7 @@ import { Sidebar } from "./sidebar.js";
 import { BottomBar } from "./bottom-bar.js";
 import { MirrorWarning } from "./mirror-warning.js";
 import { AccessSnackbar } from "./access-snackbar.js";
+import { SaveFailureSnackbar } from "./save-failure-snackbar.js";
 import { ContentHeader } from "./content-header.js";
 
 // All answer from the last refresh of the index, which loading the projects runs, so call only after that.
@@ -61,6 +63,7 @@ function App() {
   const [unreadable, setUnreadable] = useState([]);
   const [dismissedPaths, setDismissedPaths] = useState([]);
   const [planUsage, setPlanUsage] = useState(null);
+  const sessionSaves = useSessionSaves();
   const [sessionsCollapsed, setSessionsCollapsed] = useStoredCollapse('sessionsCollapsed', () => true);
   const [filterShowsSessions, setFilterShowsSessions] = useState(false);
 
@@ -229,7 +232,7 @@ function App() {
     setSortDir(dir);
   }, []);
 
-  const handleStatusChange = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
+  const handleStatusSaved = useCallback(({ sessionId, projectKey = null, machine = null }, status) => {
     setWipSessions(prev => {
       const next = { ...prev };
       if (status === 'wip') {
@@ -271,7 +274,7 @@ function App() {
     content = (
       <>
         <ContentHeader title="All Projects" figures={stats} {...tableToggle} />
-        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onSave={sessionSaves.save} onStatusSaved={handleStatusSaved}
           tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
         <Rollup aggregate={stats} machines={machines}
           bead={beadView({ expected: anyBeads, beads: beadsStats, spend, localSpend, machines })} />
@@ -285,7 +288,7 @@ function App() {
     content = (
       <>
         <ContentHeader title={currentProject.name} figures={figures} {...tableToggle} />
-        {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
+        {sessionsShown && <SessionsPane query={sessionsQuery} onSave={sessionSaves.save} onStatusSaved={handleStatusSaved}
           tableProps={tableProps} />}
         <Rollup aggregate={figures} machines={machines}
           bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
@@ -320,8 +323,11 @@ function App() {
         </div>
       </div>
       <BottomBar activeSessions={activeSessions} />
-      <AccessSnackbar notice={accessNotice(unreadable, dismissedPaths)}
-        onDismiss={() => setDismissedPaths(unreadable)} />
+      <div className="snackbars">
+        <SaveFailureSnackbar failures={sessionSaves.failures} onDismiss={sessionSaves.dismiss} />
+        <AccessSnackbar notice={accessNotice(unreadable, dismissedPaths)}
+          onDismiss={() => setDismissedPaths(unreadable)} />
+      </div>
     </>
   );
 }
