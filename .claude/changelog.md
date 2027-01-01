@@ -16,6 +16,8 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 - Bead counts are gathered for four projects at once, with a loading mark until they arrive; a failed export shows `—` with the project's name instead of a short total. Sessions are scanned at server start.
 - WIP counts in the sidebar cover every project.
 - The unused `chokidar` dependency is removed.
+- The dashboard's scripts and stylesheets are split into files named for what they hold; `CLAUDE.md` lists where things live.
+- The server transpiles the dashboard's JSX with esbuild instead of Babel in the browser (ADR-005). Run `npm install` after pulling.
 - **BREAKING:** `scanPath` is removed from `config.json`. Projects are discovered from session transcripts, not by scanning a directory; every session under `~/.claude/projects` now counts, including worktrees and sessions outside the old `scanPath`. Totals will rise on upgrade. A leftover `scanPath` key is ignored.
 
 ### Added

@@ -22,10 +22,10 @@ Purpose: This file describes the project's technical foundation — hosting, lan
 
 ## Project Architecture & Conventions
 
-- **Framework:** Express 4 with vanilla JS (no build step, no transpilation)
+- **Framework:** Express 4. No build step: the server transpiles the frontend's JSX with esbuild on request (`docs/adr/005-esbuild-transpile-on-request.md`)
 - **Directory Structure:**
   - `server/` — Express server and API routes
-  - `public/` — Static frontend assets (HTML, CSS, React 19 loaded via esm.sh CDN)
+  - `public/` — Static frontend assets (HTML, CSS, React 19 loaded via esm.sh CDN); see "Where things live" in `CLAUDE.md`
   - `config.example.json` — Default configuration template
 
 ---

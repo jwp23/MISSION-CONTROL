@@ -1,0 +1,131 @@
+/* Top Bar — the dashboard headline strip: dim labels, bright values */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap; /* the controls take a second line when the stats leave no room */
+  gap: 6px 12px;
+  padding: 6px 14px;
+  background: var(--bg-secondary);
+  border-bottom: 2px solid var(--border-active);
+  min-height: 46px;
+}
+
+.top-bar-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--green);
+  letter-spacing: 1.5px;
+  white-space: nowrap;
+}
+
+.top-bar-stats {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+}
+
+.stat-item {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.stat-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+}
+
+.stat-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.3px;
+}
+
+/* Money reads loudest in the strip */
+.stat-item.money .stat-value {
+  font-size: 17px;
+}
+
+.stat-value.cost { color: var(--amber); }
+.stat-value.time { color: var(--blue); }
+.stat-value.green { color: var(--green); }
+
+.top-bar-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wip-filter-btn {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.wip-filter-btn:hover {
+  border-color: var(--border-active);
+  color: var(--amber);
+}
+
+.wip-filter-btn.active {
+  background: rgba(255, 107, 53, 0.15);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.timerange-chip {
+  white-space: nowrap;
+  background: rgba(77, 166, 255, 0.15);
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.search-input {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 4px 8px;
+  width: 200px;
+  min-width: 100px;
+  outline: none;
+}
+
+.search-input:focus {
+  border-color: var(--border-active);
+}
+
+/* Machine picker */
+.machine-select {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: var(--font);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  padding: 4px 8px;
+  outline: none;
+}

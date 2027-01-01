@@ -1,0 +1,169 @@
+/* Project link; names have no length limit, so the link truncates them */
+.project-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--green-dim);
+  cursor: pointer;
+}
+
+/* A path ends in the project's own name, so the ellipsis goes at the start; <bdi> keeps the text left-to-right */
+.project-link.is-path { direction: rtl; }
+
+.project-link:hover {
+  color: var(--green);
+  text-decoration: underline;
+}
+
+/* Status Dot */
+.status-dot {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--border);
+  cursor: pointer;
+  font-size: 0;
+  line-height: 16px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.status-dot:hover {
+  background: var(--text-dim);
+}
+
+.status-dot.wip {
+  background: var(--amber);
+  box-shadow: 0 0 4px var(--amber);
+}
+
+.status-dot.complete {
+  background: none;
+  color: var(--text-dim);
+  font-size: 14px;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+}
+
+/* Session ID copy button */
+.sessionid-btn {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 5px;
+  cursor: pointer;
+  border-radius: 3px;
+  text-transform: lowercase;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.sessionid-btn:hover {
+  border-color: var(--border-active);
+  color: var(--text-secondary);
+}
+
+.sessionid-btn.copied {
+  border-color: var(--green-dim);
+  color: var(--green);
+}
+
+.sessionid-btn.named {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.sessionid-btn.named:hover {
+  color: var(--text-primary);
+  border-color: var(--amber);
+}
+
+/* Editable summary */
+.summary-text {
+  cursor: default;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-name {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.source-pill {
+  color: var(--blue);
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  margin-right: 6px;
+}
+
+.summary-sep {
+  color: var(--text-dim);
+}
+
+.summary-edit-input {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 1px 4px;
+  width: 100%;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.summary-edit-input:focus {
+  border-color: var(--blue);
+}
+
+.restore-btn {
+  background: var(--green-dim);
+  border: none;
+  color: #fff;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  cursor: pointer;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.restore-btn:hover {
+  background: var(--green);
+}
+
+.restore-btn.restoring {
+  background: var(--text-dim);
+  cursor: wait;
+}
+
+.restore-btn.restore-error-btn {
+  background: var(--red);
+  cursor: help;
+}
+
+.restore-btn.restore-copy-btn {
+  background: var(--blue-dim);
+}
+
+.restore-btn.restore-copy-btn:hover {
+  background: var(--blue);
+}
+
+.restore-btn.restore-copy-btn.copied {
+  background: var(--green);
+}

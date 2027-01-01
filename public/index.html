@@ -4,7 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CC-MISSION-CONTROL</title>
-  <link rel="stylesheet" href="styles.css">
+  <!-- Link order is the cascade order -->
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/top-bar.css">
+  <link rel="stylesheet" href="styles/mirror-warning.css">
+  <link rel="stylesheet" href="styles/sidebar.css">
+  <link rel="stylesheet" href="styles/content-area.css">
+  <link rel="stylesheet" href="styles/session-table.css">
+  <link rel="stylesheet" href="styles/session-row-cells.css">
+  <link rel="stylesheet" href="styles/charts.css">
+  <link rel="stylesheet" href="styles/rollup.css">
+  <link rel="stylesheet" href="styles/bottom-bar.css">
+  <link rel="stylesheet" href="styles/snackbar.css">
+  <link rel="stylesheet" href="styles/loading-and-empty-states.css">
+  <link rel="stylesheet" href="styles/scrollbar.css">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -18,7 +31,6 @@
     }
   }
   </script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <script type="text/babel" data-type="module" src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

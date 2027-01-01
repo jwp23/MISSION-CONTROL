@@ -48,6 +48,42 @@ MISSION-CONTROL/
   context/                   # Working documents, references, decisions
 ```
 
+### Where things live
+
+Frontend is `public/`; stylesheets are `public/styles/`.
+
+- **`.js` holds JSX, components and hooks.** The server transpiles it on request (`server/jsx.js`); there is no build step.
+- **`.mjs` is pure logic** (no JSX), served as is and tested from `server/<name>.test.js`. Node tests cannot import the `.js` files, so put testable logic in an `.mjs`.
+- **Stylesheet `<link>` order in `public/index.html` is the cascade order.** A new stylesheet also goes in the list in `server/stylesheets.test.js`.
+- `npm test` does not catch a name used without its import; that shows only in the browser.
+
+| On screen / behaviour | Scripts in `public/` | Styles in `public/styles/` |
+|---|---|---|
+| Page layout, app state, what is fetched and when, search delay, Esc clears the time range | `app.js` (entry point) | `base.css` (colour variables, body) |
+| Top bar: headline figures, plan usage, time-range chip, machine picker, WIP filter button, search box | `top-bar.js` | `top-bar.css` |
+| Project sidebar, active-project dots, WIP counts | `sidebar.js`; counting in `session-list.mjs` | `sidebar.css` (also `.main-layout`) |
+| Heading above the sessions table (title, totals, fold/unfold) | `content-header.js` | `content-area.css`; its arrow is in `charts.css` |
+| Sessions table: sorting headers, loading more, retry | `session-table.js`, `sessions-pane.js`; paging in `session-list.mjs` | `session-table.css` (column widths; which columns hide on narrow windows) |
+| Table columns and what each cell shows | `session-columns.js` (`COLUMNS`) | `session-row-cells.css`, `session-table.css` |
+| WIP mark (`StatusDot`, including its save request) | `session-columns.js` | `session-row-cells.css` |
+| Editing a summary | `session-columns.js` (`EditableSummary`); save request in `sessions-pane.js` | `session-row-cells.css` |
+| Launch / Copy Cmd and session-id copy buttons | buttons in `session-columns.js`; launch request and clipboard handling for the id in `session-table.js` | `session-row-cells.css` |
+| Charts panel (ACTIVITY fold, failed chart) | `charts-panel.js` | `charts.css` |
+| Each chart | `usage-chart.js`, `model-chart.js` (and its legend), `monthly-spend-chart.js` | `charts.css` |
+| Shared by charts: margins, sizing, tooltip, drag to select dates, x-axis labels | `chart-parts.js`; maths in `chart-layout.mjs`; date names in `period-labels.mjs` | `charts.css` |
+| Model names, stack order, colours | `model-series.mjs` | |
+| Rollup under the table (tokens by model, subagents, beads, totals, time, by machine) | `rollup.js` | `rollup.css` |
+| Bead counts and $/Bead (top bar and rollup) | `bead-numbers.js`; what to show in `bead-view.mjs` | `rollup.css` (`.bead-number`) |
+| Bottom bar: active sessions | `bottom-bar.js` | `bottom-bar.css` |
+| Mirror warning (copied history) | `mirror-warning.js` | `mirror-warning.css` |
+| No-access notice | `access-snackbar.js`; wording in `access-notice.mjs` | `snackbar.css` |
+| Number, cost, date and duration text | `format.mjs` | |
+| Failed or superseded loads for the current selection | `selection-figures.mjs`; error answers in `json-body.mjs` | |
+| Loading and empty text, scrollbars | | `loading-and-empty-states.css`, `scrollbar.css` |
+| Shared behaviour: keyboard-clickable elements, remembered fold state | `clickable-props.mjs`, `use-stored-collapse.js` | |
+
+The API routes are in `server/index.js`.
+
 
 ## Git Authority
 

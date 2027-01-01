@@ -1,0 +1,241 @@
+/* Session Table */
+.sessions-pane {
+  flex: 1 0 140px;
+  min-height: 0;
+}
+
+.session-table-container {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.session-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+}
+
+.session-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-tertiary);
+  padding: 5px 8px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+}
+
+.session-table th:hover {
+  color: var(--text-secondary);
+}
+
+.session-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-table tr:hover td {
+  background: var(--bg-tertiary);
+}
+
+/* What follows the last loaded row */
+.session-list-end {
+  height: 1px;
+}
+
+.session-list-loading,
+.session-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.session-load-error {
+  color: var(--red);
+}
+
+.session-load-error button {
+  background: none;
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.session-load-error button:hover {
+  border-color: var(--blue);
+}
+
+/* Column widths — summary gets remaining space */
+.session-table .col-status,
+.session-table th.col-status { width: 24px; }
+
+.session-table td.col-status {
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+/* Project column */
+.session-table .col-project,
+.session-table th.col-project {
+  width: 130px;
+  font-size: 12px;
+}
+
+.session-table .col-date,
+.session-table th.col-date {
+  width: 160px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.session-table td.col-date {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-summary,
+.session-table th.col-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-table .col-model,
+.session-table th.col-model {
+  width: 80px;
+  font-size: 12px;
+}
+
+.session-table td.col-model {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-subs,
+.session-table th.col-subs {
+  width: 50px;
+  text-align: right;
+  color: var(--blue);
+  font-size: 12px;
+}
+
+.session-table td.col-subs {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-tokens,
+.session-table th.col-tokens {
+  width: 80px;
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.session-table td.col-tokens {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-cost,
+.session-table th.col-cost {
+  width: 88px;
+  color: var(--amber);
+  text-align: right;
+}
+
+.session-table td.col-cost {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-duration,
+.session-table th.col-duration {
+  width: 80px;
+  text-align: right;
+  color: var(--blue);
+}
+
+.session-table td.col-duration {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-turns,
+.session-table th.col-turns {
+  width: 64px;
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.session-table td.col-turns {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-sessionid,
+.session-table th.col-sessionid {
+  width: 73px;
+  text-align: center;
+  padding: 2px 4px;
+}
+
+.session-table td.col-sessionid {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.session-table .col-actions,
+.session-table th.col-actions {
+  width: 61px;
+  text-align: center;
+  padding: 2px 4px;
+}
+
+.session-table td.col-actions {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+/* Machine column */
+.session-table .col-machine,
+.session-table th.col-machine {
+  width: 90px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+@media (max-width: 1439px) {
+  .session-table .prio-3 { display: none; }
+}
+
+@media (max-width: 1279px) {
+  .session-table .prio-2 { display: none; }
+}
