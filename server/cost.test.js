@@ -1,4 +1,4 @@
-const { describe, it, before } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,8 +7,10 @@ const pricing = require('./pricing');
 const { calculateMessageCost } = require('./cost');
 
 describe('date-aware message cost', () => {
+  let dir;
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
   before(() => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-'));
     const seedPath = path.join(dir, 'seed.json');
     fs.writeFileSync(seedPath, JSON.stringify({ entries: [
       { effectiveFrom: '2025-01-01', prices: { 'claude-sonnet-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } } },
