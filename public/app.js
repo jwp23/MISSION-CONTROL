@@ -6,6 +6,7 @@ import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
 import { jsonBody } from "./json-body.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
+import { failedFigures, figureText, selectionLoads } from "./selection-figures.mjs";
 import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
 
 // --- Utility Functions ---
@@ -21,6 +22,10 @@ function formatCost(n) {
   if (!n) return '$0.00';
   if (n >= 100) return '$' + n.toFixed(0);
   return '$' + n.toFixed(2);
+}
+
+function formatCount(n) {
+  return n || 0;
 }
 
 function formatDuration(ms) {
@@ -521,6 +526,17 @@ function MonthlySpendChart({ data, title, onSelectRange }) {
   );
 }
 
+// Takes the place of a chart whose data could not be loaded.
+function FailedChart({ title }) {
+  return (
+    <div className="chart-wrapper">
+      <div className="chart-header"><div className="chart-title">{title}</div></div>
+      <div className="chart-load-error" role="alert">Could not be loaded</div>
+    </div>
+  );
+}
+
+// `usage` and `monthlyStats` are { error } if their request failed.
 // `fill` stretches the charts over the free height instead of their minimum.
 function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -534,9 +550,15 @@ function ChartsPanel({ usage, monthlyStats, onSelectRange, fill }) {
       {!collapsed && (
         <div className={`charts-panel ${fill ? 'fill' : ''}`}>
           <div className="charts-container">
-            <LineChart data={usage.points} unit={usage.unit} title="USAGE OVER TIME" onSelectRange={onSelectRange} />
-            <ModelChart data={usage.points} unit={usage.unit} days={usage.days} title="MODEL SPLIT" onSelectRange={onSelectRange} />
-            <MonthlySpendChart data={monthlyStats} title="MONTHLY SPEND vs MAX PLAN" onSelectRange={onSelectRange} />
+            {usage.error
+              ? <FailedChart title="USAGE OVER TIME" />
+              : <LineChart data={usage.points} unit={usage.unit} title="USAGE OVER TIME" onSelectRange={onSelectRange} />}
+            {usage.error
+              ? <FailedChart title="MODEL SPLIT" />
+              : <ModelChart data={usage.points} unit={usage.unit} days={usage.days} title="MODEL SPLIT" onSelectRange={onSelectRange} />}
+            {monthlyStats.error
+              ? <FailedChart title="MONTHLY SPEND vs MAX PLAN" />
+              : <MonthlySpendChart data={monthlyStats} title="MONTHLY SPEND vs MAX PLAN" onSelectRange={onSelectRange} />}
           </div>
         </div>
       )}
@@ -616,23 +638,23 @@ function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount
       <div className="top-bar-stats">
         <span className="stat-item">
           <span className="stat-label">Projects</span>
-          <span className="stat-value green">{stats.projectCount || 0}</span>
+          <span className="stat-value green">{figureText(stats, 'projectCount', formatCount)}</span>
         </span>
         <span className="stat-item">
           <span className="stat-label">Sessions</span>
-          <span className="stat-value">{stats.sessionCount || 0}</span>
+          <span className="stat-value">{figureText(stats, 'sessionCount', formatCount)}</span>
         </span>
         <span className="stat-item money">
           <span className="stat-label">Est. Cost</span>
-          <span className="stat-value cost">{formatCost(stats.totalCost)}</span>
+          <span className="stat-value cost">{figureText(stats, 'totalCost', formatCost)}</span>
         </span>
         <span className="stat-item">
           <span className="stat-label">Time Saved</span>
-          <span className="stat-value time">{formatDuration(stats.timeSavedMs)}</span>
+          <span className="stat-value time">{figureText(stats, 'timeSavedMs', formatDuration)}</span>
         </span>
         <span className="stat-item">
           <span className="stat-label">Multiplier</span>
-          <span className="stat-value">{stats.multiplier || '-'}x</span>
+          <span className="stat-value">{figureText(stats, 'multiplier', n => `${n || '-'}x`)}</span>
         </span>
         {planUsage && (
           <span className="stat-item" title={`Claude plan limits used, as of ${new Date(planUsage.sampledAt).toLocaleString()}`}>
@@ -678,7 +700,9 @@ function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount
   );
 }
 
-function Sidebar({ projects, selectedProject, onSelect, activeSessions, wipCounts }) {
+// `failed` says that the projects could not be loaded for the selected machine, so the
+// counts in `projects` are not its own.
+function Sidebar({ projects, failed, selectedProject, onSelect, activeSessions, wipCounts }) {
   const activeProjects = new Set(activeSessions.map(s => s.cwd));
 
   const totalSessions = projects.reduce((sum, p) => sum + p.sessionCount, 0);
@@ -692,7 +716,7 @@ function Sidebar({ projects, selectedProject, onSelect, activeSessions, wipCount
       >
         <span className="project-dot" style={{background: 'var(--green)'}}></span>
         <span className="project-name" style={{fontWeight: 600}}>All Projects</span>
-        <span className="project-count">{totalSessions}</span>
+        <span className="project-count">{failed ? '—' : totalSessions}</span>
       </div>
       <div className="sidebar-divider"></div>
       {projects.map(p => {
@@ -710,7 +734,7 @@ function Sidebar({ projects, selectedProject, onSelect, activeSessions, wipCount
             <span className={`project-dot ${dotClass}`}></span>
             <span className="project-name">{p.name}</span>
             <span className="project-count">
-              {p.sessionCount}{wip > 0 ? <span className="wip-count"> ({wip} WIP)</span> : ''}
+              {failed ? '—' : p.sessionCount}{wip > 0 ? <span className="wip-count"> ({wip} WIP)</span> : ''}
             </span>
           </div>
         );
@@ -1059,14 +1083,14 @@ function Rollup({ aggregate, bead, machines }) {
         <span>ROLLUP</span>
         {collapsed && (
           <span className="rollup-digest">
-            {formatTokens(totalTokens)} tok · {aggregate.totalSubagentCount || 0} subs
+            {aggregate.error ? '—' : formatTokens(totalTokens)} tok · {figureText(aggregate, 'totalSubagentCount', formatCount)} subs
             {bead && (
               <>
                 {' · beads '}<BeadCount view={bead} value={bead.state === 'ready' ? `${bead.closed}/${bead.created}` : null} />
                 {' · $/bead '}<BeadCost view={bead} />
               </>
             )}
-            {' · '}{formatDuration(aggregate.totalDurationMs)}
+            {' · '}{figureText(aggregate, 'totalDurationMs', formatDuration)}
           </span>
         )}
       </div>
@@ -1075,6 +1099,7 @@ function Rollup({ aggregate, bead, machines }) {
         <div className="rollup-section">
           <div className="rollup-title">Tokens by Model</div>
           <div className="rollup-list">
+            {aggregate.error && '—'}
             {models.map(([model, tokens]) => {
               const modelTotal = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
               const pct = totalTokens > 0 ? (modelTotal / totalTokens * 100) : 0;
@@ -1120,17 +1145,17 @@ function Rollup({ aggregate, bead, machines }) {
         )}
         <div className="rollup-section">
           <div className="rollup-title">Totals</div>
-          <div><span className="rollup-label">Input</span> <span className="rollup-value">{formatTokens(aggregate.totalInputTokens)}</span></div>
-          <div><span className="rollup-label">Output</span> <span className="rollup-value">{formatTokens(aggregate.totalOutputTokens)}</span></div>
-          <div><span className="rollup-label">Cache Read</span> <span className="rollup-value">{formatTokens(aggregate.totalCacheReadTokens)}</span></div>
-          <div><span className="rollup-label">Cache Write</span> <span className="rollup-value">{formatTokens(aggregate.totalCacheWriteTokens)}</span></div>
-          <div><span className="rollup-label">Tool Calls</span> <span className="rollup-value">{aggregate.totalToolCalls}</span></div>
+          <div><span className="rollup-label">Input</span> <span className="rollup-value">{figureText(aggregate, 'totalInputTokens', formatTokens)}</span></div>
+          <div><span className="rollup-label">Output</span> <span className="rollup-value">{figureText(aggregate, 'totalOutputTokens', formatTokens)}</span></div>
+          <div><span className="rollup-label">Cache Read</span> <span className="rollup-value">{figureText(aggregate, 'totalCacheReadTokens', formatTokens)}</span></div>
+          <div><span className="rollup-label">Cache Write</span> <span className="rollup-value">{figureText(aggregate, 'totalCacheWriteTokens', formatTokens)}</span></div>
+          <div><span className="rollup-label">Tool Calls</span> <span className="rollup-value">{figureText(aggregate, 'totalToolCalls', formatCount)}</span></div>
         </div>
         <div className="rollup-section">
           <div className="rollup-title">Time</div>
-          <div><span className="rollup-label">Claude Time</span> <span className="rollup-value time">{formatDuration(aggregate.totalDurationMs)}</span></div>
-          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost">{formatDuration(aggregate.totalDurationMs * 8)}</span></div>
-          <div><span className="rollup-label">Time Saved</span> <span className="rollup-value green">{formatDuration(aggregate.timeSavedMs)}</span></div>
+          <div><span className="rollup-label">Claude Time</span> <span className="rollup-value time">{figureText(aggregate, 'totalDurationMs', formatDuration)}</span></div>
+          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost">{figureText(aggregate, 'totalDurationMs', ms => formatDuration(ms * 8))}</span></div>
+          <div><span className="rollup-label">Time Saved</span> <span className="rollup-value green">{figureText(aggregate, 'timeSavedMs', formatDuration)}</span></div>
         </div>
         {machines.length > 0 && (
           <div className="rollup-section">
@@ -1236,7 +1261,7 @@ function SessionsPane({ query, onStatusChange, tableProps }) {
 }
 
 // Summarizes the current view and folds the sessions table beneath it.
-function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableShown, onToggleTable }) {
+function ContentHeader({ title, figures, tableShown, onToggleTable }) {
   return (
     <div className="content-header" {...clickableProps(onToggleTable)} aria-expanded={tableShown}>
       <span className="content-title">
@@ -1244,9 +1269,9 @@ function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableS
         <span>{title}</span>
       </span>
       <div className="content-stats">
-        <span>Sessions: <strong>{sessionCount || 0}</strong></span>
-        <span>Cost: <strong style={{color: 'var(--amber)'}}>{formatCost(totalCost)}</strong></span>
-        <span>Time: <strong style={{color: 'var(--blue)'}}>{formatDuration(totalDurationMs)}</strong></span>
+        <span>Sessions: <strong>{figureText(figures, 'sessionCount', formatCount)}</strong></span>
+        <span>Cost: <strong style={{color: 'var(--amber)'}}>{figureText(figures, 'totalCost', formatCost)}</strong></span>
+        <span>Time: <strong style={{color: 'var(--blue)'}}>{figureText(figures, 'totalDurationMs', formatDuration)}</strong></span>
       </div>
     </div>
   );
@@ -1254,6 +1279,7 @@ function ContentHeader({ title, sessionCount, totalCost, totalDurationMs, tableS
 
 function App() {
   const [projects, setProjects] = useState([]);
+  const [projectsFailed, setProjectsFailed] = useState(false);
   const [selectedProject, setSelectedProject] = useState(null);
   const [stats, setStats] = useState({});
   const [usage, setUsage] = useState({ unit: 'day', points: [], days: [] });
@@ -1316,15 +1342,23 @@ function App() {
 
   // Load projects on mount and when the machine scope changes
   useEffect(() => {
-    fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`)
-      .then(jsonBody)
-      .then(data => {
+    const loads = selectionLoads();
+    loads.load(
+      fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`)
+        .then(jsonBody),
+      data => {
         setProjects(data);
+        setProjectsFailed(false);
         setLoading(false);
         setSelectedProject(prev => prev && data.some(p => p.key === prev) ? prev : '__all__');
         loadSessionHealth(setWipSessions, setDuplicates, setUnreadable);
-      })
-      .catch(err => { console.error('Failed to load projects:', err); setLoading(false); });
+      },
+      err => {
+        console.error('Failed to load projects:', err);
+        setProjectsFailed(true);
+        setLoading(false);
+      });
+    return loads.end;
   }, [selectedMachine]);
 
   // Poll active sessions
@@ -1352,21 +1386,24 @@ function App() {
   // Load stats + chart data when project or time range changes
   useEffect(() => {
     if (!selectedProject) return;
-    let cancelled = false;
-
-    const load = (url, setter, onError) => {
+    const loads = selectionLoads();
+    const load = (url, onData, onFailed) => loads.load(
       fetch(url)
-        .then(jsonBody)
-        .then(data => { if (!cancelled) setter(data); })
-        .catch(onError || console.error);
-    };
+        .then(jsonBody),
+      onData, onFailed);
 
     const loadStats = (url, setData, setCost) => load(url,
       data => { setData(data); setCost(data.totalCost ?? Number.NaN); },
       err => {
         console.error(err);
-        if (!cancelled) setCost(Number.NaN);
+        setData(failedFigures);
+        setCost(Number.NaN);
       });
+
+    const loadChart = (url, setData) => load(url, setData, err => {
+      console.error(err);
+      setData({ error: true });
+    });
 
     setSpend(null);
     setProjectSpend(null);
@@ -1378,30 +1415,29 @@ function App() {
     // (currentProject.aggregate is computed once at scan time and ignores the time window)
     setProjectStats(null);
     if (selectedProject !== '__all__') loadStats(`/api/stats${scopeQS('?')}`, setProjectStats, setProjectSpend);
-    load(`/api/usage-stats${scopeQS('?')}`, setUsage);
-    load(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
-    load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => { if (!cancelled) setMachines([]); });
-    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => { if (!cancelled) setBeadsStats({ error: true }); });
-    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => { if (!cancelled) setGlobalBeads({ error: true }); });
-    load('/api/plan-usage', setPlanUsage, () => { if (!cancelled) setPlanUsage(null); });
+    loadChart(`/api/usage-stats${scopeQS('?')}`, setUsage);
+    loadChart(`/api/monthly-stats${scopeQS('?')}`, setMonthlyStats);
+    load(`/api/machines${scopeQS('?', { machine: false })}`, setMachines, () => setMachines([]));
+    load(`/api/beads${scopeQS('?', { machine: false })}`, setBeadsStats, () => setBeadsStats({ error: true }));
+    load(`/api/beads${scopeQS('?', { project: false, machine: false })}`, setGlobalBeads, () => setGlobalBeads({ error: true }));
+    load('/api/plan-usage', setPlanUsage, () => setPlanUsage(null));
 
-    return () => { cancelled = true; };
+    return loads.end;
   }, [selectedProject, selectedMachine, timeRange.from, timeRange.to]);
 
   // Local-machine spend: separate effect so its dependency on localMachine
   // (known once the main effect's /api/stats fetch resolves) doesn't re-run
   // the fetches above.
   useEffect(() => {
-    let cancelled = false;
-    const load = (url, setCost) => {
+    const loads = selectionLoads();
+    const load = (url, setCost) => loads.load(
       fetch(url)
-        .then(jsonBody)
-        .then(data => { if (!cancelled) setCost(data.totalCost ?? Number.NaN); })
-        .catch(err => {
-          console.error(err);
-          if (!cancelled) setCost(Number.NaN);
-        });
-    };
+        .then(jsonBody),
+      data => setCost(data.totalCost ?? Number.NaN),
+      err => {
+        console.error(err);
+        setCost(Number.NaN);
+      });
 
     setLocalSpend(null);
     setLocalProjectSpend(null);
@@ -1409,7 +1445,7 @@ function App() {
       load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { project: false, machine: false })}`, setLocalSpend);
       load(`/api/stats?machine=${encodeURIComponent(localMachine)}${scopeQS('&', { machine: false })}`, setLocalProjectSpend);
     }
-    return () => { cancelled = true; };
+    return loads.end;
   }, [localMachine, selectedProject, timeRange.from, timeRange.to]);
 
   // Search once typing pauses; clearing the box takes effect at once
@@ -1478,8 +1514,7 @@ function App() {
   if (selectedProject === '__all__') {
     content = (
       <>
-        <ContentHeader title="All Projects" sessionCount={stats.sessionCount}
-          totalCost={stats.totalCost} totalDurationMs={stats.totalDurationMs} {...tableToggle} />
+        <ContentHeader title="All Projects" figures={stats} {...tableToggle} />
         {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
           tableProps={{ ...tableProps, showProject: true, onSelectProject: setSelectedProject }} />}
         <Rollup aggregate={stats} machines={machines}
@@ -1489,16 +1524,14 @@ function App() {
   } else if (currentProject) {
     // projectStats is the windowed /api/stats?project=... aggregate; fall back to
     // the static (un-windowed) currentProject.aggregate only while it's loading,
-    // to avoid a blank flash.
-    const agg = projectStats || currentProject.aggregate;
+    // to avoid a blank flash. After a failed load of the projects it may be another machine's.
+    const figures = projectStats || (projectsFailed ? failedFigures(null) : currentProject.aggregate);
     content = (
       <>
-        <ContentHeader title={currentProject.name}
-          sessionCount={projectStats ? projectStats.sessionCount : currentProject.sessionCount}
-          totalCost={agg?.totalCost} totalDurationMs={agg?.totalDurationMs} {...tableToggle} />
+        <ContentHeader title={currentProject.name} figures={figures} {...tableToggle} />
         {sessionsShown && <SessionsPane query={sessionsQuery} onStatusChange={handleStatusChange}
           tableProps={tableProps} />}
-        <Rollup aggregate={agg} machines={machines}
+        <Rollup aggregate={figures} machines={machines}
           bead={beadView({ expected: currentProject.hasBeads, beads: beadsStats,
             spend: projectSpend, localSpend: localProjectSpend, machines })} />
       </>
@@ -1518,6 +1551,7 @@ function App() {
       <div className="main-layout">
         <Sidebar
           projects={projects}
+          failed={projectsFailed}
           selectedProject={selectedProject}
           onSelect={setSelectedProject}
           activeSessions={activeSessions}

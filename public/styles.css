@@ -801,6 +801,16 @@ body {
   width: 100%;
 }
 
+/* As tall as the plot it stands in for, so the charts around it stay put */
+.chart-load-error {
+  flex: 1 0 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--red);
+}
+
 .chart-bar {
   cursor: pointer;
 }
