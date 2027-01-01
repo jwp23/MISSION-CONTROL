@@ -334,10 +334,10 @@ describe('session index file', () => {
     assert.notEqual(edited, before);
 
     const seen = new Set([edited]);
-    for (const name of ['index-derive.js', 'parse-pool.js', 'parse-worker.js']) {
+    for (const name of ['index-derive.js', 'parse-pool.js', 'parse-worker.js', 'pricing.js']) {
       fs.writeFileSync(path.join(dir, name), 'c');
       seen.add(currentCodeFingerprint(dir));
     }
-    assert.equal(seen.size, 4);
+    assert.equal(seen.size, 5);
   });
 });

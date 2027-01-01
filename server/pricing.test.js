@@ -70,6 +70,39 @@ describe('resolvePricing', () => {
       { effectiveFrom: '2026-10-01', prices: { 'claude-fable-5': rate(10), 'claude-fable-5-2': rate(7) } },
     ] };
     assert.equal(resolvePricing(history, 'claude-fable-5-2', Date.parse('2026-08-01')).input, 8);
+    assert.equal(resolvePricing(history, 'claude-fable-5-2-20260901', Date.parse('2026-08-01')).input, 8);
+  });
+  describe('a model that the price source stops listing', () => {
+    const rate = (input) => ({ input, output: input, cacheRead: input, cacheWrite: input });
+    const history = (...prices) => ({ entries: prices.map((p, i) => ({ effectiveFrom: `2026-0${i + 1}-01`, prices: p })) });
+    const inMonth = (month) => Date.parse(`2026-0${month}-15`);
+
+    it('keeps the last rates listed for it', () => {
+      const h = history({ 'claude-opus-4-1': rate(20) }, { 'claude-opus-4-1': rate(15) }, { 'claude-sonnet-5': rate(2) }, { 'claude-sonnet-5': rate(3) });
+      for (const timestamp of [inMonth(3), inMonth(4), null]) {
+        assert.deepEqual(resolvePricing(h, 'claude-opus-4-1', timestamp), rate(15));
+        assert.deepEqual(resolvePricing(h, 'claude-opus-4-1-20250805', timestamp), rate(15));
+      }
+      assert.deepEqual(resolvePricing(h, 'claude-opus-4-1', inMonth(1)), rate(20));
+    });
+
+    it('does not take the rates of an older version that is still listed', () => {
+      const h = history({ 'claude-fable-5': rate(10), 'claude-fable-5-2': rate(8) }, { 'claude-fable-5': rate(10) });
+      assert.deepEqual(resolvePricing(h, 'claude-fable-5-2', inMonth(2)), rate(8));
+      assert.deepEqual(resolvePricing(h, 'claude-fable-5-2-20261101', inMonth(2)), rate(8));
+    });
+
+    it('keeps them until it is listed again', () => {
+      const h = history({ 'claude-opus-4-1': rate(15) }, {}, { 'claude-opus-4-1': rate(12) });
+      assert.deepEqual(resolvePricing(h, 'claude-opus-4-1', inMonth(2)), rate(15));
+      assert.deepEqual(resolvePricing(h, 'claude-opus-4-1', inMonth(3)), rate(12));
+    });
+
+    it('does not take the over-100k tier of an older version with the same base rates', () => {
+      const h = history({ 'claude-sonnet-5-5': rate(2) }, { 'claude-sonnet-5': { ...rate(2), above100k: rate(4) } });
+      assert.deepEqual(resolvePricing(h, 'claude-sonnet-5-5', inMonth(1)), rate(2));
+      assert.deepEqual(resolvePricing(h, 'claude-sonnet-5-5', inMonth(2)), rate(2));
+    });
   });
   describe('snapshots recorded without the over-100k tier', () => {
     const base = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
