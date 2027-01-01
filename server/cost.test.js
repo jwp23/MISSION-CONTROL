@@ -92,3 +92,23 @@ describe('date-aware message cost', () => {
     });
   });
 });
+
+describe('message cost with only the shipped seed as history', () => {
+  it('prices Claude Haiku 5.5 at its own rates on both sides of 100k tokens, without a warning', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cost-seed-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    pricing.init({ historyPath: path.join(dir, 'history.json') });
+    pricing._setConfigForTest({});
+    const warn = t.mock.method(console, 'warn', () => {});
+    const close = (usage, expected) => {
+      const actual = calculateMessageCost(usage, 'claude-haiku-5-5', Date.parse('2026-12-31'));
+      assert.ok(Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
+    };
+
+    // 10k × 0.1 + 20k × 0.01 + 30k × 0.125 + 1k × 0.5, per million
+    close({ input_tokens: 10_000, cache_read_input_tokens: 20_000, cache_creation_input_tokens: 30_000, output_tokens: 1000 }, 0.00545);
+    // 10k × 0.5 + 60k × 0.05 + 40k × 0.625 + 1k × 2.5, per million
+    close({ input_tokens: 10_000, cache_read_input_tokens: 60_000, cache_creation_input_tokens: 40_000, output_tokens: 1000 }, 0.0355);
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments), []);
+  });
+});

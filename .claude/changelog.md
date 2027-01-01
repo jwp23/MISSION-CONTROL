@@ -27,6 +27,7 @@ Purpose: Running log of all notable changes, features, and workflow updates.
 
 ### Fixed
 
+- Without a saved price history, Claude Haiku 5.5 is priced at its own rates, over-100k tier included, instead of Sonnet 5 rates with a warning.
 - A malformed entry in `session-state.json` no longer breaks the session table. It is left out, and the file it came from is kept beside it.
 - LAUNCH on a search result uses that session's own project folder.
 - Marking or clearing WIP no longer erases an edited summary.
