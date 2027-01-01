@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeJson, writeTmp } = require('./atomic-json');
 
 const STATE_PATH = path.join(__dirname, '..', 'session-state.json');
 
@@ -63,7 +64,7 @@ function load(statePath = STATE_PATH) {
     setAside('is corrupt,');
   } else if (parsed.malformed > 0) {
     // Written before the file is set aside, so a failed write leaves the file where it is
-    const tmpPath = writeTmp(parsed.state);
+    const tmpPath = writeTmp(loadedPath, parsed.state);
     setAside(`has ${parsed.malformed} malformed ${parsed.malformed === 1 ? 'entry' : 'entries'}, left out;`);
     fs.renameSync(tmpPath, loadedPath);
   }
@@ -74,13 +75,6 @@ function load(statePath = STATE_PATH) {
 function get() {
   if (!state) load();
   return state;
-}
-
-/** Write `next` beside the state file, to be renamed into place, and give its path. */
-function writeTmp(next) {
-  const tmpPath = `${loadedPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2));
-  return tmpPath;
 }
 
 /**
@@ -96,8 +90,7 @@ function saveEntry(sessionId, entry) {
     delete sessions[sessionId];
   }
   const next = { ...get(), sessions };
-  // Renamed into place, so an interrupted write leaves the previous state whole
-  fs.renameSync(writeTmp(next), loadedPath);
+  writeJson(loadedPath, next);
   state = next;
   return entry;
 }

@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeJson } = require('./atomic-json');
 
 const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 // The first session scan waits for a refresh, so a stalled one must end
@@ -127,12 +128,6 @@ function resolvePricing(history, model, timestampMs) {
   return withLaterTier(entries, entry, name, ratesInForce(entries, entry, name));
 }
 
-function writeHistoryAtomic(historyPath, history) {
-  const tmpPath = `${historyPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(history, null, 2));
-  fs.renameSync(tmpPath, historyPath);
-}
-
 function readHistory(file) {
   const history = JSON.parse(fs.readFileSync(file, 'utf-8'));
   if (!history?.entries?.length) throw new Error('no price entries');
@@ -151,7 +146,7 @@ function seedHistory(historyPath, seedPath) {
     return { entries: [] };
   }
   try {
-    writeHistoryAtomic(historyPath, seed);
+    writeJson(historyPath, seed);
   } catch (err) {
     console.log(`pricing: seed prices not saved (${err.message})`);
   }
@@ -193,7 +188,7 @@ async function refresh(fetchFn = global.fetch, timeoutMs = FETCH_TIMEOUT_MS) {
     const today = new Date().toISOString().slice(0, 10);
     const changed = appendIfChanged(moduleHistory, normalized, today);
     if (changed) {
-      writeHistoryAtomic(moduleHistoryPath, moduleHistory);
+      writeJson(moduleHistoryPath, moduleHistory);
     }
     return changed;
   } catch (err) {
