@@ -1,9 +1,10 @@
 import { clickableProps } from "./clickable-props.mjs";
 
 // `failed` says that the projects could not be loaded for the selected machine, so
-// `projects` are those of another selection, or none.
-export function Sidebar({ projects, failed, selectedProject, onSelect, activeSessions, wipCounts }) {
-  const activeProjects = new Set(activeSessions.map(s => s.cwd));
+// `projects` are those of another selection, or none. `activeSessions` is null when they
+// could not be loaded, and `wipFailed` says that of the WIP marks.
+export function Sidebar({ projects, failed, selectedProject, onSelect, activeSessions, wipCounts, wipFailed }) {
+  const activeProjects = new Set((activeSessions ?? []).map(s => s.cwd));
 
   const totalSessions = projects.reduce((sum, p) => sum + p.sessionCount, 0);
 
@@ -16,7 +17,7 @@ export function Sidebar({ projects, failed, selectedProject, onSelect, activeSes
       >
         <span className="project-dot" style={{background: 'var(--green)'}}></span>
         <span className="project-name" style={{fontWeight: 600}}>All Projects</span>
-        <span className="project-count">{failed ? '—' : totalSessions}</span>
+        <span className="project-count">{failed ? '—' : totalSessions}{wipFailed && <span className="wip-count"> (— WIP)</span>}</span>
       </div>
       <div className="sidebar-divider"></div>
       {failed && <div className="sidebar-load-error" role="alert">Projects could not be loaded</div>}

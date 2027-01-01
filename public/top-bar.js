@@ -2,7 +2,7 @@ import { formatCost, formatCount, formatDuration, formatPercent } from "./format
 import { figureText, machineChoices } from "./selection-figures.mjs";
 import { BeadCost } from "./bead-numbers.js";
 
-export function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipCount, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
+export function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, wipTotal, timeRange, onClearRange, bead, machines, selectedMachine, onSelectMachine, planUsage }) {
   const machineNames = machineChoices(machines, selectedMachine);
 
   return (
@@ -59,7 +59,7 @@ export function TopBar({ stats, searchQuery, onSearch, wipFilter, onToggleWip, w
           className={`wip-filter-btn ${wipFilter ? 'active' : ''}`}
           onClick={onToggleWip}
         >
-          WIP{wipCount > 0 ? ` (${wipCount})` : ''}
+          WIP{wipTotal}
         </button>
         <input
           className="search-input"
