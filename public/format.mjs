@@ -17,14 +17,27 @@ export function formatCount(n) {
   return n || 0;
 }
 
+// Calendar units in minutes. A month is a twelfth of a 365.25-day year, so twelve always make a year.
+const DURATION_UNITS = [
+  ['y', 525_960],
+  ['mo', 43_830],
+  ['d', 1_440],
+  ['h', 60],
+  ['m', 1]
+];
+
+// Zeros show only between units: '1d 0h 5m', but '2h'.
 export function formatDuration(ms) {
-  if (!ms) return '0m';
-  const totalMin = Math.round(ms / 60000);
-  if (totalMin < 60) return totalMin + 'm';
-  const hours = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  if (mins === 0) return hours + 'h';
-  return hours + 'h ' + mins + 'm';
+  let minutes = Math.round((ms || 0) / 60_000);
+  if (minutes === 0) return '0m';
+  const parts = [];
+  for (const [unit, size] of DURATION_UNITS) {
+    const count = Math.floor(minutes / size);
+    if (count > 0 || parts.length > 0) parts.push(count + unit);
+    minutes %= size;
+    if (minutes === 0) break;
+  }
+  return parts.join(' ');
 }
 
 export function formatDate(ts) {

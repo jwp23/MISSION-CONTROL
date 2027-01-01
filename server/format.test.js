@@ -26,6 +26,32 @@ test('durations are shown in hours and minutes', () => {
   assert.equal(format.formatDuration(59.5 * 60_000), '1h');
 });
 
+test('long durations are broken down into years, months, days, hours and minutes', () => {
+  const minutes = (n) => format.formatDuration(n * 60_000);
+  const day = 24 * 60;
+  assert.equal(minutes(day - 1), '23h 59m');
+  assert.equal(minutes(4 * day + 7 * 60 + 34), '4d 7h 34m');
+  assert.equal(minutes(871_688), '1y 7mo 27d 0h 38m');
+});
+
+test('durations keep zeros between units and drop them at the end', () => {
+  const minutes = (n) => format.formatDuration(n * 60_000);
+  const day = 24 * 60;
+  assert.equal(minutes(day), '1d');
+  assert.equal(minutes(day + 5), '1d 0h 5m');
+  assert.equal(minutes(day + 60), '1d 1h');
+});
+
+test('a month is a twelfth of a 365.25-day year, so twelve months are a year', () => {
+  const minutes = (n) => format.formatDuration(n * 60_000);
+  const year = 365.25 * 24 * 60;
+  assert.equal(minutes(year / 12 - 1), '30d 10h 29m');
+  assert.equal(minutes(year / 12), '1mo');
+  assert.equal(minutes(year - 1), '11mo 30d 10h 29m');
+  assert.equal(minutes(year - 0.5), '1y');
+  assert.equal(minutes(year), '1y');
+});
+
 test('dates are shown to the minute in local time', () => {
   assert.equal(format.formatDate(new Date(2026, 0, 5, 7, 3).getTime()), '2026-01-05 07:03');
   assert.equal(format.formatDate(new Date(2026, 11, 31, 23, 59).toISOString()), '2026-12-31 23:59');

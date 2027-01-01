@@ -22,7 +22,8 @@
 .top-bar-stats {
   display: flex;
   align-items: flex-end;
-  gap: 20px;
+  flex-wrap: wrap; /* the figures take another line in a window too narrow for them */
+  gap: 6px 20px;
 }
 
 .stat-item {

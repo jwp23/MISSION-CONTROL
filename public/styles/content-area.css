@@ -32,7 +32,9 @@
 
 .content-stats {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 0 12px;
   font-size: 13px;
   color: var(--text-secondary);
+  white-space: nowrap; /* a line breaks between figures, never inside one */
 }

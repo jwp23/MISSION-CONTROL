@@ -120,7 +120,7 @@ The "time saved" metric uses a configurable multiplier representing how much lon
 | Mid-Level Developer | 1.8x | Moderate acceleration |
 | Senior Developer | 1.3x | Incremental time savings |
 
-The dashboard's top bar shows the multiplier in use.
+The dashboard's top bar shows the multiplier in use. Durations count 24-hour days, months of a twelfth of a year and years of 365.25 days.
 
 ### Session Resume
 
