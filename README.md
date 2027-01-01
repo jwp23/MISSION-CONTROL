@@ -120,7 +120,7 @@ The "time saved" metric uses a configurable multiplier representing how much lon
 | Mid-Level Developer | 1.8x | Moderate acceleration |
 | Senior Developer | 1.3x | Incremental time savings |
 
-The multiplier is adjustable from the dashboard's top bar.
+The dashboard's top bar shows the multiplier in use.
 
 ### Session Resume
 
