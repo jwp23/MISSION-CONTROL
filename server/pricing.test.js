@@ -100,6 +100,29 @@ describe('resolvePricing', () => {
   });
 });
 
+describe('the shipped seed', () => {
+  const seed = require('./pricing-seed.json');
+  // Input, output, cache read and five-minute cache write, from Anthropic's pricing page
+  const published = {
+    'claude-opus-5-6': [4, 20, 0.2, 5],
+    'claude-opus-5-5': [4, 20, 0.2, 5],
+    'claude-sonnet-5-6': [2, 10, 0.1, 2.5],
+    'claude-sonnet-5-5': [2, 10, 0.1, 2.5],
+    'claude-fable-5-2': [8, 40, 0.2, 10],
+    'claude-fable-5-1': [10, 50, 0.25, 12.5],
+    'claude-mythos-5-2': [8, 40, 0.2, 10],
+    'claude-mythos-5-1': [10, 50, 0.25, 12.5],
+  };
+  for (const [model, expected] of Object.entries(published)) {
+    it(`prices ${model} at its own rates, not an older version's`, () => {
+      const { input, output, cacheRead, cacheWrite, above100k } = resolvePricing(seed, model, Date.parse('2026-12-31'));
+      const actual = [input, output, cacheRead, cacheWrite];
+      assert.ok(actual.every((rate, i) => Math.abs(rate - expected[i]) < 1e-12), `${actual} != ${expected}`);
+      assert.equal(above100k, undefined);
+    });
+  }
+});
+
 describe('matchConfigPricing', () => {
   const table = {
     'claude-sonnet-5': { input: 9, output: 9, cacheRead: 9, cacheWrite: 9 },
@@ -160,6 +183,32 @@ describe('init and refresh', () => {
       log.mock.restore();
       stalled.closeAllConnections();
       stalled.close();
+    }
+  });
+  describe('a response that prices no Claude model', () => {
+    const responses = {
+      'an empty object': {},
+      'null': null,
+      'only other providers': { 'gpt-x': { litellm_provider: 'openai', input_cost_per_token: 1e-6, output_cost_per_token: 1e-6 } },
+      'Claude models without rates': { 'claude-opus-5': { litellm_provider: 'anthropic' } },
+    };
+    for (const [name, body] of Object.entries(responses)) {
+      it(`keeps the last known prices and logs it: ${name}`, async (t) => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-empty-'));
+        t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+        const historyPath = path.join(dir, 'history.json');
+        const known = { entries: [{ effectiveFrom: '2025-01-01', prices: { 'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } }] };
+        fs.writeFileSync(historyPath, JSON.stringify(known));
+        init({ historyPath });
+        const log = t.mock.method(console, 'log', () => {});
+
+        assert.equal(await refresh(async () => ({ ok: true, json: async () => body })), false);
+
+        assert.deepEqual(log.mock.calls.map(c => c.arguments), [['pricing: using last known prices (no Claude prices in the response)']]);
+        assert.deepEqual(getHistory(), known);
+        assert.deepEqual(JSON.parse(fs.readFileSync(historyPath, 'utf-8')), known);
+        assert.equal(resolvePricing(getHistory(), 'claude-opus-5', Date.now()).input, 5);
+      });
     }
   });
   it('re-seeds and does not throw when the history file is corrupt', () => {
