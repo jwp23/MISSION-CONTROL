@@ -10,7 +10,7 @@ const pricing = require('./pricing');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
-// Prices are written to a file when first used
+// Pricing a message without this would create the price history in the repo
 before(() => pricing.init({ historyPath: path.join(tmpDir, 'pricing-history.json') }));
 after(() => pricing._resetForTesting());
 

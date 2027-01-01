@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { accessNotice } from "./access-notice.mjs";
 import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
-import { fetchJson } from "./fetch-json.mjs";
+import { jsonBody } from "./json-body.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
 import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
@@ -562,9 +562,9 @@ function BeadCost({ view }) {
 
 // All answer from the last refresh of the index, which loading the projects runs, so call only after that.
 function loadSessionHealth(setWipSessions, setDuplicates, setUnreadable) {
-  fetchJson('/api/wip').then(setWipSessions).catch(console.error);
-  fetchJson('/api/duplicates').then(setDuplicates).catch(() => setDuplicates([]));
-  fetchJson('/api/unreadable').then(setUnreadable).catch(console.error);
+  fetch('/api/wip').then(jsonBody).then(setWipSessions).catch(console.error);
+  fetch('/api/duplicates').then(jsonBody).then(setDuplicates).catch(() => setDuplicates([]));
+  fetch('/api/unreadable').then(jsonBody).then(setUnreadable).catch(console.error);
 }
 
 // --- Components ---
@@ -1178,7 +1178,10 @@ function rangeQuery(timeRange, sep) {
   return sep + parts.join('&');
 }
 
-const fetchSessionPage = (query, offset) => fetchJson(`/api/sessions?${query}&offset=${offset}`);
+async function fetchSessionPage(query, offset) {
+  const response = await fetch(`/api/sessions?${query}&offset=${offset}`);
+  return jsonBody(response);
+}
 
 // The rows for `query`, starting again from the first page whenever it changes.
 // Layout effects, so rows of the previous query are never painted under the new one.
@@ -1313,7 +1316,8 @@ function App() {
 
   // Load projects on mount and when the machine scope changes
   useEffect(() => {
-    fetchJson(`/api/projects${scopeQS('?', { project: false, range: false })}`)
+    fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`)
+      .then(jsonBody)
       .then(data => {
         setProjects(data);
         setLoading(false);
@@ -1326,9 +1330,9 @@ function App() {
   // Poll active sessions
   useEffect(() => {
     const poll = setInterval(() => {
-      fetchJson('/api/active').then(setActiveSessions).catch(() => {});
+      fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
     }, 5000);
-    fetchJson('/api/active').then(setActiveSessions).catch(() => {});
+    fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
 
     return () => clearInterval(poll);
   }, []);
@@ -1351,7 +1355,8 @@ function App() {
     let cancelled = false;
 
     const load = (url, setter, onError) => {
-      fetchJson(url)
+      fetch(url)
+        .then(jsonBody)
         .then(data => { if (!cancelled) setter(data); })
         .catch(onError || console.error);
     };
@@ -1389,7 +1394,8 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const load = (url, setCost) => {
-      fetchJson(url)
+      fetch(url)
+        .then(jsonBody)
         .then(data => { if (!cancelled) setCost(data.totalCost ?? Number.NaN); })
         .catch(err => {
           console.error(err);

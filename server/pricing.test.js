@@ -193,28 +193,26 @@ describe('init and refresh', () => {
 
 describe('getPricing with lazy init', () => {
   const fs = require('node:fs');
+  const os = require('node:os');
   const path = require('node:path');
-  const { getPricing, _resetForTesting, _setConfigForTest } = require('./pricing');
 
   it('returns seed pricing without explicit init when config is empty', () => {
-    // Check if pricing-history.json existed before test
-    const historyPath = path.join(__dirname, '..', 'pricing-history.json');
-    const existedBefore = fs.existsSync(historyPath);
-
+    // The default history path is relative to the module, so a scratch copy keeps it out of the repo
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pricing-lazy-'));
     try {
-      _resetForTesting();
+      fs.mkdirSync(path.join(root, 'server'));
+      for (const file of ['pricing.js', 'pricing-seed.json']) {
+        fs.copyFileSync(path.join(__dirname, file), path.join(root, 'server', file));
+      }
+      const { getPricing, _setConfigForTest } = require(path.join(root, 'server', 'pricing.js'));
       _setConfigForTest({});
       const price = getPricing('claude-opus-5', null);
       assert.ok(price, 'getPricing should return a price object');
       assert.equal(price.input, 5, 'should use seed pricing for opus input');
       assert.equal(price.output, 25, 'should use seed pricing for opus output');
+      assert.ok(fs.existsSync(path.join(root, 'pricing-history.json')), 'should save the seeded history');
     } finally {
-      // Clean up: remove pricing-history.json if test created it
-      if (!existedBefore && fs.existsSync(historyPath)) {
-        fs.unlinkSync(historyPath);
-      }
-      // Reset module state
-      _resetForTesting();
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });
