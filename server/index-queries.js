@@ -250,7 +250,17 @@ const subagentsByModel = (models) =>
 /** Everything about one session with its own summary, or null when no transcript has the id. */
 function sessionDetail(db, sessionId, { multiplier }) {
   const row = db.prepare(SESSION_BY_ID).get(sessionId);
-  if (!row) return null;
+  return row ? detailOf(db, row, multiplier) : null;
+}
+
+/** The same of the copy in one project folder, even one that lost to another; null when the folder has none. */
+function sessionDetailInFolder(db, sessionId, encodedPath, { multiplier }) {
+  const row = db.prepare(`SELECT * FROM sessions WHERE session_id = ? AND encoded_path = ?
+    ORDER BY shadowed_by IS NOT NULL LIMIT 1`).get(sessionId, encodedPath);
+  return row ? detailOf(db, row, multiplier) : null;
+}
+
+function detailOf(db, row, multiplier) {
   const models = db.prepare('SELECT * FROM session_models WHERE session = ? ORDER BY rowid').all(row.id);
   const hasSubagents = row.subagent_count !== null;
   return {
@@ -308,7 +318,8 @@ function wipSessions(db, overrides) {
 /**
  * Fill `places`, which decides between projects of equal size and the order
  * models are listed in. A folder's newest transcript comes first, a winner has
- * the place of its first copy, and sessions without an id come last.
+ * the place of its first copy, and sessions without an id come last. Otherwise
+ * this is byScanOrder in index-derive.js, in SQL; change both together.
  */
 function findPlaces(db) {
   // Without its file name, a path is as good as the folder of a Cowork session, which has no encoded_path
@@ -463,6 +474,6 @@ function dailyRows(db, scope) {
 }
 
 module.exports = {
-  scopeOf, sessionPage, sessionDetail, wipSessions, totals, projectRows, projectFolders, machineRows, duplicateRows,
-  dailyRows
+  scopeOf, sessionPage, sessionDetail, sessionDetailInFolder, wipSessions, totals, projectRows, projectFolders,
+  machineRows, duplicateRows, dailyRows
 };

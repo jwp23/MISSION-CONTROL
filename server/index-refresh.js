@@ -19,6 +19,7 @@ const pricing = require('./pricing');
 const scanner = require('./scanner');
 const { parseFiles } = require('./parse-pool');
 const { buildHistoryIndex, priceMessage } = require('./parser');
+const { trackUnreadable } = require('./unreadable-paths');
 const { deriveSessions, markAffected, storeFile } = require('./index-derive');
 const { getMeta, setMeta, transaction, savepoint, isDataError, withFewCheckpoints } = require('./session-index');
 
@@ -74,7 +75,10 @@ function recalculateBatch(db, afterId, inProgress) {
   });
 }
 
-/** Recalculate costs if the index was priced with other prices. Returns whether it was. */
+/**
+ * Recalculate costs if the index was priced with other prices. Returns whether
+ * every cost now is at these: not when another server put a stop to it.
+ */
 async function updateCosts(db, fingerprint) {
   // Matches no prices, so an interrupted recalculation starts over
   const inProgress = `recalculating ${crypto.randomUUID()}`;
@@ -87,12 +91,13 @@ async function updateCosts(db, fingerprint) {
   if (!outdated) return false;
 
   await recalculateCosts(db, inProgress);
-  transaction(db, () => {
+  return transaction(db, () => {
     // Set last: another server may have derived sessions, and cleared it, part way
     setMeta(db, 'derive_all', '1');
-    if (getMeta(db, 'priceFingerprint') === inProgress) setMeta(db, 'priceFingerprint', fingerprint);
+    if (getMeta(db, 'priceFingerprint') !== inProgress) return false;
+    setMeta(db, 'priceFingerprint', fingerprint);
+    return true;
   });
-  return true;
 }
 
 // --- Transcripts ---
@@ -127,6 +132,9 @@ async function writeAll(db, changes, fingerprint) {
   }
 }
 
+// Transcripts whose worker died, as long as this process runs. Read on the main thread, one could end the server
+const crashedFiles = new Set();
+
 const logUnreadable = (filePath, reason) => console.error(`Error parsing ${filePath}: ${reason}`);
 
 /** Store a transcript; one holding values that the tables do not take counts as unreadable. */
@@ -140,10 +148,13 @@ function storeReadable(db, listing, facts) {
   }
 }
 
-function deleteFile(db, id) {
-  // SQLite can give the id to another file, which must not inherit the messages
-  db.prepare('DELETE FROM messages WHERE file_id = ?').run(id);
-  db.prepare('DELETE FROM files WHERE id = ?').run(id);
+// Files are changed by path: since an id was read, another server can have
+// deleted the file, and SQLite given the id to another one
+
+function deleteFile(db, filePath) {
+  // The next file with this id must not inherit the messages
+  db.prepare('DELETE FROM messages WHERE file_id = (SELECT id FROM files WHERE path = ?)').run(filePath);
+  db.prepare('DELETE FROM files WHERE path = ?').run(filePath);
 }
 
 /** What the source says about a transcript, which can change while the file does not. */
@@ -153,14 +164,18 @@ const sourceDetails = ({ machine, kind, encodedPath, cowork }) =>
 const storedSourceDetails = (file) =>
   [file.machine, file.kind, file.encoded_path, file.cowork_title, file.cowork_folder];
 
-function setSourceDetails(db, id, listing) {
-  db.prepare('UPDATE files SET machine = ?, kind = ?, encoded_path = ?, cowork_title = ?, cowork_folder = ? WHERE id = ?')
-    .run(...sourceDetails(listing), id);
+function setSourceDetails(db, listing) {
+  db.prepare('UPDATE files SET machine = ?, kind = ?, encoded_path = ?, cowork_title = ?, cowork_folder = ? WHERE path = ?')
+    .run(...sourceDetails(listing), listing.path);
 }
 
-/** Compare the listing with the stored files: the changes that need no reading, and the files to read. */
-function findChanges(db, listings) {
-  const stored = new Map(db.prepare(`SELECT id, path, main_path, machine, kind, encoded_path, cowork_title, cowork_folder,
+/**
+ * Compare the listing with the stored files: the changes that need no reading,
+ * and the files to read. A stored file that is not listed and `isKept` is left
+ * as it is.
+ */
+function findChanges(db, listings, isKept) {
+  const stored = new Map(db.prepare(`SELECT path, main_path, machine, kind, encoded_path, cowork_title, cowork_folder,
     mtime_ms, size FROM files`).all().map((file) => [file.path, file]));
   const toRead = new Map();
   const changes = [];
@@ -171,23 +186,27 @@ function findChanges(db, listings) {
     if (file?.mtime_ms !== listing.mtimeMs || file.size !== listing.size) {
       toRead.set(listing.path, listing);
     } else if (sourceDetails(listing).some((value, i) => value !== storedSourceDetails(file)[i])) {
-      changes.push({ mainPath: file.main_path, write: () => setSourceDetails(db, file.id, listing) });
+      changes.push({ mainPath: file.main_path, write: () => setSourceDetails(db, listing) });
     }
   }
-  for (const { id, main_path: mainPath } of stored.values()) {
-    changes.push({ mainPath, write: () => deleteFile(db, id) });
+  const gone = Array.from(stored.values()).filter((file) => !isKept(file));
+  for (const { path: filePath, main_path: mainPath } of gone) {
+    changes.push({ mainPath, write: () => deleteFile(db, filePath) });
   }
-  return { toRead, changes, removed: stored.size };
+  return { toRead, changes, removed: gone.length };
 }
 
 /** Bring files and messages up to date with the transcripts. Returns how many were read and removed. */
-async function updateFiles(db, listings, { fingerprint, parseOptions }) {
-  const { toRead, changes, removed } = findChanges(db, listings);
+async function updateFiles(db, listings, { fingerprint, parseOptions, unreadable, mirrorOutOfReach }) {
+  const isKept = (file) => unreadable.hides(file.path) || (mirrorOutOfReach && file.kind !== 'cowork');
+  const { toRead, changes, removed } = findChanges(db, listings, isKept);
   await writeAll(db, changes, fingerprint);
 
   let lastWrite = performance.now();
-  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed }) => {
-    if (error !== undefined) logUnreadable(filePath, error);
+  await parseFiles(Array.from(toRead.keys()), (filePath, { facts = null, error, unread, crashed, code }) => {
+    if (error !== undefined && !unreadable.note(filePath, { code, message: error })) logUnreadable(filePath, error);
+    if (crashed) crashedFiles.add(filePath);
+    else crashedFiles.delete(filePath);
     // What the file holds may be fine, so it stays out of date and is read again next time
     if (unread || crashed) return;
     const listing = toRead.get(filePath);
@@ -196,21 +215,12 @@ async function updateFiles(db, listings, { fingerprint, parseOptions }) {
       writeBatch(db, changes, fingerprint);
       lastWrite = performance.now();
     }
-  }, parseOptions);
+  }, { workerOnly: crashedFiles, ...parseOptions });
   await writeAll(db, changes, fingerprint);
   return { parsed: toRead.size, removed };
 }
 
 // --- History ---
-
-async function readHistory(historyPath) {
-  try {
-    return await buildHistoryIndex(historyPath);
-  } catch (err) {
-    console.error(`Error reading ${historyPath}: ${err.message}`);
-    return {};
-  }
-}
 
 const textOrEmpty = (value) => (typeof value === 'string' ? value : '');
 
@@ -236,8 +246,13 @@ function replaceHistory(db, machine, entries) {
 /** The version of history.jsonl that each machine's rows come from. */
 const readHistoryVersions = (db) => new Map(JSON.parse(getMeta(db, 'historyVersions') ?? '[]'));
 
-/** Re-read each history.jsonl that is not the version last read, and forget those of machines that are gone. */
-async function updateHistory(db, sources) {
+/**
+ * Re-read each history.jsonl that is not the version last read, and forget those
+ * of machines that are gone. One that cannot be read is logged, and leaves the
+ * rows and version of its machine as they are, so the next refresh tries again.
+ * One that may not be read is noted in `unreadable`, even if it did not change.
+ */
+async function updateHistory(db, sources, { unreadable, mirrorOutOfReach }) {
   const versions = readHistoryVersions(db);
   const replace = (machine, version, entries) => transaction(db, () => {
     replaceHistory(db, machine, entries);
@@ -249,28 +264,51 @@ async function updateHistory(db, sources) {
   });
 
   const present = sources.filter((source) => source.kind !== 'cowork');
-  for (const machine of versions.keys()) {
-    if (!present.some((source) => source.machine === machine)) replace(machine, null, {});
+  for (const [machine, version] of versions) {
+    const [historyPath] = JSON.parse(version);
+    const isKept = mirrorOutOfReach || unreadable.hides(historyPath);
+    if (isKept || present.some((source) => source.machine === machine)) continue;
+    replace(machine, null, {});
   }
   for (const { machine, projectsDir } of present) {
     const historyPath = path.join(path.dirname(projectsDir), 'history.jsonl');
-    const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
-    const version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
-    if (versions.get(machine) === version) continue;
-    replace(machine, version, await readHistory(historyPath));
+    let version, entries;
+    try {
+      const stat = fs.statSync(historyPath, { throwIfNoEntry: false });
+      if (stat) fs.accessSync(historyPath, fs.constants.R_OK);
+      version = JSON.stringify([historyPath, stat?.mtimeMs, stat?.size]);
+      if (versions.get(machine) === version) continue;
+      entries = stat ? await buildHistoryIndex(historyPath) : {};
+    } catch (err) {
+      if (!unreadable.note(historyPath, err)) console.error(`Error reading ${historyPath}: ${err.message}`);
+      continue;
+    }
+    replace(machine, version, entries);
   }
 }
 
 // --- The refresh ---
 
-async function runRefresh(db, { built, sources, localMachine, parseOptions }) {
+/**
+ * What the index knows of the agent-downlink mirror that its sessions are from:
+ * the name of this machine in it. Null when it holds none from a mirror.
+ */
+function knownMirror({ db }) {
+  const held = db.prepare("SELECT 1 FROM files WHERE kind = 'claude' AND machine IS NOT NULL LIMIT 1").get();
+  return held ? { localMachine: JSON.parse(getMeta(db, 'localMachine') ?? 'null') } : null;
+}
+
+async function runRefresh(db, { built, sources, localMachine, parseOptions, ...reach }) {
   if (!built) setMeta(db, 'derive_all', '1');
+  const name = JSON.stringify(localMachine);
+  if (getMeta(db, 'localMachine') !== name) setMeta(db, 'localMachine', name);
   const fingerprint = currentPriceFingerprint();
   const repriced = await updateCosts(db, fingerprint);
-  const { parsed, removed } = await updateFiles(db, scanner.listTranscripts(sources), { fingerprint, parseOptions });
+  const listings = scanner.listTranscripts(sources, reach.unreadable);
+  const { parsed, removed } = await updateFiles(db, listings, { fingerprint, parseOptions, ...reach });
   // Adding this index last takes about 0.9 s off a first build of 27,500 files
   if (!built) db.exec('CREATE INDEX IF NOT EXISTS messages_key ON messages (key)');
-  await updateHistory(db, sources);
+  await updateHistory(db, sources, reach);
   const rebuilt = deriveSessions(db, { localMachine });
   if (!built) setMeta(db, 'built', '1');
   return { parsed, removed, repriced, rebuilt };
@@ -280,13 +318,18 @@ async function runRefresh(db, { built, sources, localMachine, parseOptions }) {
  * Bring the index up to date with its sources, as sources.resolveSources gives
  * them. Sessions keep their previous rows until the last step replaces them in
  * one transaction. Only one refresh may run at a time in a process.
- * `parsed` counts the transcripts read, and `rebuilt` says that every session
- * was derived again. parseOptions are those of parseFiles.
+ * `parsed` counts the transcripts read, `repriced` says that every cost was
+ * recalculated, and `rebuilt` that every session was derived again. parseOptions
+ * are those of parseFiles. The paths that may not be read are noted in
+ * `unreadable`; what the index holds of them stays, as does everything from a
+ * mirror with `mirrorOutOfReach`.
  */
-async function refreshIndex({ db }, { sources, localMachine = null, parseOptions = {} }) {
+async function refreshIndex({ db }, {
+  sources, localMachine = null, parseOptions = {}, unreadable = trackUnreadable(), mirrorOutOfReach = false
+}) {
   const built = getMeta(db, 'built') === '1';
-  const run = () => runRefresh(db, { built, sources, localMachine, parseOptions });
+  const run = () => runRefresh(db, { built, sources, localMachine, parseOptions, unreadable, mirrorOutOfReach });
   return built ? run() : withFewCheckpoints(db, run);
 }
 
-module.exports = { refreshIndex };
+module.exports = { refreshIndex, knownMirror };

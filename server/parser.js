@@ -96,17 +96,33 @@ function toCount(value) {
   return Math.abs(count) <= MAX_COUNT ? count : 0;
 }
 
+// The token counts of a message fact, each with its name in a transcript's usage object
+const TOKEN_FIELDS = Object.entries({
+  input: 'input_tokens',
+  output: 'output_tokens',
+  cacheRead: 'cache_read_input_tokens',
+  cacheWrite: 'cache_creation_input_tokens'
+});
+// The part of cacheWrite kept for an hour, which is a level deeper
+const ONE_HOUR_FIELD = 'ephemeral_1h_input_tokens';
+
 /**
  * Token counts of one message's usage object
  */
-function tokenCounts(u) {
-  return {
-    input: toCount(u.input_tokens),
-    output: toCount(u.output_tokens),
-    cacheRead: toCount(u.cache_read_input_tokens),
-    cacheWrite: toCount(u.cache_creation_input_tokens),
-    cacheWrite1h: toCount(u.cache_creation?.ephemeral_1h_input_tokens)
-  };
+function tokenCounts(usage) {
+  const counts = {};
+  for (const [name, field] of TOKEN_FIELDS) counts[name] = toCount(usage[field]);
+  counts.cacheWrite1h = toCount(usage.cache_creation?.[ONE_HOUR_FIELD]);
+  return counts;
+}
+
+/**
+ * The usage object that has these token counts
+ */
+function usageObject(counts) {
+  const usage = { cache_creation: { [ONE_HOUR_FIELD]: counts.cacheWrite1h } };
+  for (const [name, field] of TOKEN_FIELDS) usage[field] = counts[name];
+  return usage;
 }
 
 /**
@@ -114,13 +130,7 @@ function tokenCounts(u) {
  */
 function priceMessage({ usage, model, timestamp }) {
   if (!usage) return 0;
-  return cost.calculateMessageCost({
-    input_tokens: usage.input,
-    output_tokens: usage.output,
-    cache_read_input_tokens: usage.cacheRead,
-    cache_creation_input_tokens: usage.cacheWrite,
-    cache_creation: { ephemeral_1h_input_tokens: usage.cacheWrite1h }
-  }, model, timestamp);
+  return cost.calculateMessageCost(usageObject(usage), model, timestamp);
 }
 
 /**
@@ -275,8 +285,8 @@ function buildGoal(userMessages) {
     }
   }
 
-  // Truncate goal
-  if (goal.length > 120) goal = goal.substring(0, 117) + '...';
+  // Truncate goal, without the first half of a character that is cut in two, as an emoji can be
+  if (goal.length > 120) goal = goal.substring(0, 117).replace(/[\uD800-\uDBFF]$/, '') + '...';
   return goal;
 }
 
@@ -321,12 +331,11 @@ function buildSummary(userMessages, toolsUsed, filesModified, commandsRun) {
 }
 
 /**
- * Parse history.jsonl and build sessionId -> first display text index
+ * Parse history.jsonl and build sessionId -> first display text index.
+ * Rejects when the file cannot be read, so that is never taken for an empty one.
  */
 async function buildHistoryIndex(historyPath) {
   const index = {}; // sessionId -> { display, timestamp, project }
-
-  if (!fs.existsSync(historyPath)) return index;
 
   const fileStream = fs.createReadStream(historyPath);
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });

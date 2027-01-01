@@ -15,7 +15,7 @@ async function readResult(filePath) {
     return { facts: await readTranscript(filePath) };
   } catch (err) {
     // Only errors of the file system name a system call
-    return err.syscall ? { error: err.message, unread: true } : { error: err.message };
+    return err.syscall ? { error: err.message, unread: true, code: err.code } : { error: err.message };
   }
 }
 
@@ -30,7 +30,8 @@ async function sortBySize(paths) {
 
 /**
  * Work through the queue from its end. Each worker holds one file at a time,
- * so results cannot pile up faster than they are consumed.
+ * so results cannot pile up faster than they are consumed. When no worker can
+ * be made, what is left of the queue is reported as files whose worker died.
  */
 function parseOnWorkers(queue, onResult, { workers, workerScript }) {
   return new Promise((resolve, reject) => {
@@ -47,8 +48,21 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
       }
     };
 
+    const finish = (startError) => {
+      while (queue.length > 0) deliver(queue.pop(), { error: startError.message, crashed: true });
+      if (failure) reject(failure);
+      else resolve();
+    };
+
+    // Goes on with the workers there are when another cannot be made
     const startWorker = () => {
-      const worker = new Worker(workerScript);
+      let worker;
+      try {
+        worker = new Worker(workerScript);
+      } catch (err) {
+        if (running === 0) finish(err);
+        return;
+      }
       let current = null;
       let crash = null;
       // null tells the worker there is nothing left to do
@@ -70,33 +84,38 @@ function parseOnWorkers(queue, onResult, { workers, workerScript }) {
         // A worker that exits still holding a file has died on it
         if (current !== null) {
           deliver(current, { error: crash?.message ?? `parse worker exited with code ${code}`, crashed: true });
-          if (queue.length > 0) startWorker();
+          if (queue.length > 0) {
+            startWorker();
+            return;
+          }
         }
-        if (running > 0) return;
-        if (failure) reject(failure);
-        else resolve();
+        if (running === 0) finish();
       });
       handOut();
     };
 
-    const count = Math.min(workers, queue.length);
-    for (let i = 0; i < count; i++) startWorker();
+    const count = Math.min(Math.max(1, workers), queue.length);
+    for (let i = 0; i < count && queue.length > 0; i++) startWorker();
   });
 }
 
 /**
  * Read transcripts, calling onResult(path, { facts } | { error }) once per path
- * as each finishes. An error has `unread: true` when the file could not be
- * opened or read, and `crashed: true` when the worker died; neither need be the
- * fault of what the file holds. Resolves when all are reported and every worker
- * has exited; rejects if onResult throws. workerScript is replaceable so tests
- * can make a worker die.
+ * as each finishes. An error has `unread: true` and a `code` when the file could
+ * not be opened or read, and `crashed: true` when the worker died or could not be
+ * made; neither need be the fault of what the file holds. Resolves when all are
+ * reported and every worker has exited; rejects if onResult throws. A few files
+ * are read on the calling thread, unless one is in `workerOnly`: a file that ends
+ * a worker could end the whole process there. workerScript is replaceable so
+ * tests can make a worker die.
  */
 async function parseFiles(paths, onResult, {
   workers = Math.max(1, Math.min(MAX_WORKERS, os.availableParallelism() - 1)),
-  workerScript = WORKER_SCRIPT
+  workerScript = WORKER_SCRIPT,
+  workerOnly = new Set()
 } = {}) {
-  if (paths.length <= CALLING_THREAD_LIMIT) {
+  if (paths.length === 0) return;
+  if (paths.length <= CALLING_THREAD_LIMIT && !paths.some((filePath) => workerOnly.has(filePath))) {
     for (const filePath of paths) onResult(filePath, await readResult(filePath));
     return;
   }

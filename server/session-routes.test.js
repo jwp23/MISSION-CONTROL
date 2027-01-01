@@ -494,17 +494,20 @@ describe('session routes over two machines', () => {
   });
 
   it('/api/usage-stats gives weeks up to today when no range is set', async () => {
-    await assertBody('/api/usage-stats', {
+    const whole = {
       unit: 'week',
       points: weeksToNow({
         '2026-01-26': [T1], '2026-02-09': [T2], '2026-03-09': [MAIN], '2026-03-30': [FIRST, RESUMED],
         '2026-05-04': [SHARED], '2026-06-15': [COWORK], '2026-06-29': [LATE], '2026-07-27': [T3]
-      }),
-      days: [
-        day('2026-01-31', T1), day('2026-02-10', T2), day('2026-03-10', MAIN), day('2026-04-01', FIRST, RESUMED),
-        day('2026-05-05', SHARED), day('2026-06-15', COWORK), day('2026-07-01', LATE), day('2026-08-01', T3)
-      ]
-    });
+      })
+    };
+    const throughCowork = [
+      day('2026-01-31', T1), day('2026-02-10', T2), day('2026-03-10', MAIN), day('2026-04-01', FIRST, RESUMED),
+      day('2026-05-05', SHARED), day('2026-06-15', COWORK)
+    ];
+    await assertBody('/api/usage-stats', { ...whole, days: [...throughCowork, day('2026-07-01', LATE), day('2026-08-01', T3)] });
+    await assertBody(`/api/usage-stats?${LA}`,
+      { ...whole, days: [...throughCowork, day('2026-06-30', LATE), day('2026-07-31', T3)] });
     await assertBody('/api/usage-stats?project=work%2Ftool', {
       unit: 'week',
       points: weeksToNow({ '2026-01-26': [T1], '2026-02-09': [T2], '2026-07-27': [T3] }),

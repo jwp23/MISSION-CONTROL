@@ -157,7 +157,8 @@ Only the main thread writes to the database, in short batches. Stored files
 and derived sessions commit so that a crash can leave work to redo but never a
 file marked current whose sessions are out of date. Requests other than
 `/api/projects` answer from the last completed refresh; before the first ever
-build finishes, they wait for it. Small refreshes parse on the main thread.
+build finishes, they wait for it. Small refreshes parse on the main thread,
+except when they hold a file that made a worker die since the server started.
 
 A transcript that fails to parse is logged and skipped, and retried when it
 changes. One that cannot be opened or read is logged, keeps what was known of
@@ -165,6 +166,21 @@ it, and is retried at every refresh. One that is gone by the time it is listed,
 or is a link to nothing, is left out. A link to itself, or a file where a folder
 belongs, is logged and left out. Subagent files whose main session file is
 missing are not counted.
+
+A file or folder that may not be read, for lack of permission, does not stop a
+refresh, at any level from the mirror and its config down to one transcript. It
+is logged, what the index holds of it stays, and everything else is refreshed.
+Where a folder may not be entered, that folder is the one named. `/api/unreadable`
+gives the paths the last refresh met, including a `history.jsonl` that did not
+change and the folder of
+running sessions, and the page shows them in a snackbar. Dismissing it lasts until the page
+is loaded again. A transcript that did not change is not opened, so it is not
+named; its session is up to date.
+
+A `history.jsonl` that cannot be examined, or that changed and cannot be read, is
+logged, keeps the rows already stored for its machine, and is retried at every
+refresh. The rest of the refresh goes on. One that is gone takes its rows with
+it.
 
 No transcript can stop a refresh by what it holds. A token count or duration
 that is not a plausible number counts as 0, and a time outside 2000 to 2099 as

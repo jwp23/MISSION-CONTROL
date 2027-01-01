@@ -12,6 +12,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parser-test-'));
 
 // Pricing a message without this would create the price history in the repo
 before(() => pricing.init({ historyPath: path.join(tmpDir, 'pricing-history.json') }));
+after(() => pricing._resetForTesting());
 
 function writeFixture(name, lines) {
   const p = path.join(tmpDir, name);
@@ -158,6 +159,13 @@ test('readTranscript: long goal truncated to 120 chars', async () => {
   assert.strictEqual(r.summary.length, 120);
 });
 
+test('readTranscript: a goal is never cut in the middle of an emoji', async () => {
+  const summaryOf = async (text) => (await readTranscript(writeFixture('emoji.jsonl', [userLine(text)]))).summary;
+  const after = 'y'.repeat(20);
+  assert.strictEqual(await summaryOf(`${'x'.repeat(116)}\u{1F680}${after}`), 'x'.repeat(116) + '...');
+  assert.strictEqual(await summaryOf(`${'x'.repeat(115)}\u{1F680}${after}`), 'x'.repeat(115) + '\u{1F680}...');
+});
+
 test('readTranscript: duration estimated from timestamps when no turn_duration', async () => {
   const p = writeFixture('duration.jsonl', [
     JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { content: 'estimate duration from timestamps' } }),
@@ -208,9 +216,8 @@ test('buildHistoryIndex: first entry wins, malformed skipped, fields defaulted',
   });
 });
 
-test('buildHistoryIndex: missing file returns empty index', async () => {
-  const idx = await buildHistoryIndex(path.join(tmpDir, 'nope.jsonl'));
-  assert.deepStrictEqual(idx, {});
+test('buildHistoryIndex: missing file is an error, not an empty index', async () => {
+  await assert.rejects(buildHistoryIndex(path.join(tmpDir, 'nope.jsonl')), { code: 'ENOENT' });
 });
 
 test('cwd capture: records the first cwd and ignores later ones', async () => {
@@ -290,6 +297,19 @@ test('readTranscript: a message over several lines is one fact with its last usa
     key: 'm1:r1', model: 'claude-sonnet-5', timestamp: Date.parse('2026-01-01T00:03:00Z'), synthetic: false, toolCalls: 2,
     usage: { input: 10, output: 9, cacheRead: 20, cacheWrite: 30, cacheWrite1h: 25 }
   }]);
+});
+
+test('readTranscript: a message keeps the time of its last line with usage', async () => {
+  const p = writeFixture('late-line.jsonl', [
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', usage: { output_tokens: 7 } },
+      { requestId: 'r1', timestamp: '2026-01-01T00:01:00Z' }),
+    assistantLine({ id: 'm1', model: 'claude-sonnet-5', content: [toolUse('t1')] },
+      { requestId: 'r1', timestamp: '2026-01-01T00:02:00Z' })
+  ]);
+  const { messages: [message], lastTimestamp } = await readTranscript(p);
+  assert.strictEqual(message.timestamp, Date.parse('2026-01-01T00:01:00Z'));
+  assert.deepStrictEqual([message.usage.output, message.toolCalls], [7, 1]);
+  assert.strictEqual(lastTimestamp, Date.parse('2026-01-01T00:02:00Z'));
 });
 
 test('readTranscript: ignores a half-written last line and counts the rest', async () => {

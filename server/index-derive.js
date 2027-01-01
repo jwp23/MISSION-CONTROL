@@ -127,7 +127,10 @@ const compareText = (a, b) => {
 // File times are compared in whole milliseconds; the path settles the rest
 const byNewestFile = (a, b) => Math.round(b.mtime_ms) - Math.round(a.mtime_ms) || compareText(a.path, b.path);
 
-/** The order that decides between level copies: by source, then folder, then newest file. */
+/**
+ * The order that decides between level copies: by source, then folder, then
+ * newest file. findPlaces in index-queries.js puts winners in the same order in SQL.
+ */
 const byScanOrder = (a, b) =>
   (a.kind === 'cowork') - (b.kind === 'cowork')
   || String(a.machine).localeCompare(String(b.machine))

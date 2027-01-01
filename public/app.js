@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { accessNotice } from "./access-notice.mjs";
 import { beadView } from "./bead-view.mjs";
 import { areaRuns, hoverBands, labelIntervalFor } from "./chart-layout.mjs";
+import { jsonBody } from "./json-body.mjs";
 import { shortModel, splitModels } from "./model-series.mjs";
 import { MONTHS, axisLabel, usageSummary } from "./period-labels.mjs";
 import { createSessionList, measuredText, wipCountsByProject } from "./session-list.mjs";
@@ -558,10 +560,11 @@ function BeadCost({ view }) {
     loading={view.state === 'loading' || view.costLoading} title={view.title} />;
 }
 
-// Both answer from the last refresh of the index, which loading the projects runs, so call only after that.
-function loadSessionHealth(setWipSessions, setDuplicates) {
-  fetch('/api/wip').then(r => r.json()).then(setWipSessions).catch(console.error);
-  fetch('/api/duplicates').then(r => r.json()).then(setDuplicates).catch(() => setDuplicates([]));
+// All answer from the last refresh of the index, which loading the projects runs, so call only after that.
+function loadSessionHealth(setWipSessions, setDuplicates, setUnreadable) {
+  fetch('/api/wip').then(jsonBody).then(setWipSessions).catch(console.error);
+  fetch('/api/duplicates').then(jsonBody).then(setDuplicates).catch(() => setDuplicates([]));
+  fetch('/api/unreadable').then(jsonBody).then(setUnreadable).catch(console.error);
 }
 
 // --- Components ---
@@ -583,6 +586,21 @@ function MirrorWarning({ duplicates }) {
           </span>
         ))}
       </span>
+    </output>
+  );
+}
+
+// Not remembered when dismissed, so it is back on the next page load while access is missing.
+function AccessSnackbar({ notice, onDismiss }) {
+  if (!notice) return null;
+  return (
+    <output className="snackbar">
+      <span className="snackbar-tag">NO ACCESS</span>
+      <span className="snackbar-body">
+        {notice.message}
+        {notice.paths.map(path => <span className="snackbar-path" key={path}>{path}</span>)}
+      </span>
+      <button type="button" className="snackbar-dismiss" aria-label="Dismiss" onClick={onDismiss}>✕</button>
     </output>
   );
 }
@@ -1162,9 +1180,7 @@ function rangeQuery(timeRange, sep) {
 
 async function fetchSessionPage(query, offset) {
   const response = await fetch(`/api/sessions?${query}&offset=${offset}`);
-  const page = await response.json();
-  if (!response.ok) throw new Error(page.error);
-  return page;
+  return jsonBody(response);
 }
 
 // The rows for `query`, starting again from the first page whenever it changes.
@@ -1262,6 +1278,8 @@ function App() {
   const [selectedMachine, setSelectedMachine] = useState(null);
   const [machines, setMachines] = useState([]);
   const [duplicates, setDuplicates] = useState([]);
+  const [unreadable, setUnreadable] = useState([]);
+  const [dismissedPaths, setDismissedPaths] = useState([]);
   const [planUsage, setPlanUsage] = useState(null);
   const [sessionsCollapsed, setSessionsCollapsed] = useStoredCollapse('sessionsCollapsed', () => true);
   const [filterShowsSessions, setFilterShowsSessions] = useState(false);
@@ -1299,12 +1317,12 @@ function App() {
   // Load projects on mount and when the machine scope changes
   useEffect(() => {
     fetch(`/api/projects${scopeQS('?', { project: false, range: false })}`)
-      .then(r => r.json())
+      .then(jsonBody)
       .then(data => {
         setProjects(data);
         setLoading(false);
         setSelectedProject(prev => prev && data.some(p => p.key === prev) ? prev : '__all__');
-        loadSessionHealth(setWipSessions, setDuplicates);
+        loadSessionHealth(setWipSessions, setDuplicates, setUnreadable);
       })
       .catch(err => { console.error('Failed to load projects:', err); setLoading(false); });
   }, [selectedMachine]);
@@ -1312,9 +1330,9 @@ function App() {
   // Poll active sessions
   useEffect(() => {
     const poll = setInterval(() => {
-      fetch('/api/active').then(r => r.json()).then(setActiveSessions).catch(() => {});
+      fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
     }, 5000);
-    fetch('/api/active').then(r => r.json()).then(setActiveSessions).catch(() => {});
+    fetch('/api/active').then(jsonBody).then(setActiveSessions).catch(() => {});
 
     return () => clearInterval(poll);
   }, []);
@@ -1338,7 +1356,7 @@ function App() {
 
     const load = (url, setter, onError) => {
       fetch(url)
-        .then(r => r.json())
+        .then(jsonBody)
         .then(data => { if (!cancelled) setter(data); })
         .catch(onError || console.error);
     };
@@ -1377,7 +1395,7 @@ function App() {
     let cancelled = false;
     const load = (url, setCost) => {
       fetch(url)
-        .then(r => r.json())
+        .then(jsonBody)
         .then(data => { if (!cancelled) setCost(data.totalCost ?? Number.NaN); })
         .catch(err => {
           console.error(err);
@@ -1512,6 +1530,8 @@ function App() {
         </div>
       </div>
       <BottomBar activeSessions={activeSessions} />
+      <AccessSnackbar notice={accessNotice(unreadable, dismissedPaths)}
+        onDismiss={() => setDismissedPaths(unreadable)} />
     </>
   );
 }

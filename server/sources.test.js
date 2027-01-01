@@ -1,10 +1,11 @@
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const { resolveSources } = require('./sources');
+const { trackUnreadable } = require('./unreadable-paths');
 
 let homeDir, claudeDir, configPath, warnings, log;
 
@@ -118,5 +119,106 @@ describe('cowork source', () => {
 
   it('adds nothing when the Cowork directory does not exist', () => {
     assert.deepEqual(resolveSources(opts()), localOnly());
+  });
+});
+
+describe('sources that cannot be read', () => {
+  const KNOWN = { localMachine: 'desk' }; // what the index says when its sessions are from the mirror
+  let mirror, coworkDir, unreadable, unlock;
+
+  const inMirror = (machine) => ({ machine, projectsDir: path.join(mirror, machine, 'claude-code', 'projects') });
+  const local = () => ({ machine: null, projectsDir: path.join(claudeDir, 'projects') });
+  const cowork = (machine) => ({ kind: 'cowork', machine, projectsDir: coworkDir });
+  const everyMachine = () => ({ sources: [inMirror('desk'), inMirror('laptop'), cowork('desk')], localMachine: 'desk' });
+  const mirrorKept = () => ({ sources: [cowork('desk')], localMachine: 'desk', mirrorOutOfReach: true });
+  const localInstead = () => ({ sources: [local(), cowork(null)], localMachine: null });
+
+  beforeEach(() => {
+    mirror = makeMirror(['desk', 'laptop']);
+    writeConfig(`machine = 'desk'\nmirror = '${mirror}'\n`);
+    coworkDir = path.join(homeDir, 'Claude', 'cowork');
+    fs.mkdirSync(coworkDir, { recursive: true });
+    mock.method(console, 'error', () => {});
+    unreadable = trackUnreadable();
+    unlock = [];
+  });
+
+  afterEach(() => {
+    mock.restoreAll();
+    for (const undo of unlock) undo();
+  });
+
+  const resolve = (knownMirror) => resolveSources({ ...opts(), coworkDir, unreadable, knownMirror });
+
+  /** Lock a path and resolve the sources. */
+  function resolveWithout(locked, { mode = 0, knownMirror = KNOWN } = {}) {
+    const { mode: usual } = fs.statSync(locked);
+    fs.chmodSync(locked, mode);
+    unlock.push(() => fs.chmodSync(locked, usual));
+    const resolved = resolve(knownMirror);
+    assert.deepEqual(unreadable.paths(), [locked]);
+    assert.deepEqual(warnings, []);
+    assert.equal(console.error.mock.callCount(), 1);
+    return resolved;
+  }
+
+  it('keep a machine whose folder may not be entered', () => {
+    assert.deepEqual(resolveWithout(path.join(mirror, 'laptop')), everyMachine());
+  });
+
+  it('keep every machine when the mirror can be listed and not entered', () => {
+    assert.deepEqual(resolveWithout(mirror, { mode: 0o600 }), everyMachine());
+  });
+
+  // The local folder holds the sessions of one machine, under another name than the mirror gives it
+  const outOfReach = { mirror: () => mirror, config: () => configPath, 'folder of the config': () => path.dirname(configPath) };
+  for (const [what, find] of Object.entries(outOfReach)) {
+    it(`do not fall back to the local folder when the ${what} may not be read and the index has sessions of the mirror`, () => {
+      assert.deepEqual(resolveWithout(find()), mirrorKept());
+    });
+
+    it(`fall back to the local folder when the ${what} may not be read and the index has none of the mirror`, () => {
+      assert.deepEqual(resolveWithout(find(), { knownMirror: null }), localInstead());
+    });
+  }
+
+  it('fall back to the local folder when no machine can be entered and the index has none of the mirror', () => {
+    assert.deepEqual(resolveWithout(mirror, { mode: 0o600, knownMirror: null }), localInstead());
+  });
+
+  it('keep the Cowork folder when it may not be looked at', () => {
+    assert.deepEqual(resolveWithout(path.dirname(coworkDir)), everyMachine());
+  });
+
+  /** Have a function of fs fail for one path with an I/O error. */
+  function breakDisk(name, broken) {
+    const original = fs[name];
+    mock.method(fs, name, (file, ...rest) => {
+      if (file === broken) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO', syscall: 'read', path: file });
+      return original(file, ...rest);
+    });
+  }
+
+  for (const [what, find] of [['machine', () => inMirror('laptop').projectsDir], ['Cowork folder', () => coworkDir]]) {
+    it(`keep a ${what} that a disk error hides, for the scan to fail on`, () => {
+      breakDisk('statSync', find());
+      assert.deepEqual(resolve(KNOWN), everyMachine());
+    });
+  }
+
+  for (const [what, name, find] of [['mirror', 'readdirSync', () => mirror], ['config', 'readFileSync', () => configPath]]) {
+    it(`do not replace the sessions of the mirror when a disk error hides the ${what}`, () => {
+      breakDisk(name, find());
+      assert.deepEqual(resolve(KNOWN), mirrorKept());
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /^\[sources\] agent-downlink mirror unavailable, keeping its sessions: EIO/);
+    });
+  }
+
+  it('leave out a machine whose folder is a link to itself', () => {
+    const { projectsDir } = inMirror('laptop');
+    fs.rmdirSync(projectsDir);
+    fs.symlinkSync(projectsDir, projectsDir);
+    assert.deepEqual(resolve(KNOWN).sources, [inMirror('desk'), cowork('desk')]);
   });
 });

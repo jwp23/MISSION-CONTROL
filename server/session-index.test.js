@@ -51,6 +51,12 @@ describe('session index file', () => {
     assert.deepEqual(logged(), []);
   });
 
+  it('keeps the files SQLite adds beside it readable only by its owner', () => {
+    addFile(openAt().db, '/a.jsonl');
+
+    for (const suffix of ['-wal', '-shm']) assert.equal(fs.statSync(file + suffix).mode & 0o777, 0o600, suffix);
+  });
+
   it('creates every table', () => {
     const { db } = openAt();
 
@@ -109,6 +115,28 @@ describe('session index file', () => {
     assert.deepEqual(paths(openAt().db), ['/a.jsonl']);
     assert.equal(logged().length, 1);
     assert.match(logged()[0], /rebuilding/);
+  });
+
+  it('leaves no journal of the file it replaces', () => {
+    fs.writeFileSync(file, crypto.randomBytes(8192));
+    fs.writeFileSync(`${file}-journal`, 'of the old file');
+
+    openAt();
+
+    assert.equal(fs.existsSync(`${file}-journal`), false);
+    assert.equal(logged().length, 1);
+  });
+
+  it('works in memory when a folder is in its place, which it leaves alone', () => {
+    fs.mkdirSync(file, { mode: 0o755 });
+    const { mode } = fs.statSync(file);
+
+    const index = openAt();
+
+    assert.equal(index.db.location(), null);
+    assert.equal(fs.statSync(file).mode, mode);
+    assert.equal(logged().length, 1);
+    assert.match(logged()[0], /memory/);
   });
 
   it('replaces a database with damaged pages, logging one line', () => {
