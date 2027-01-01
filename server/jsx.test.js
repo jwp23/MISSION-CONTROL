@@ -175,7 +175,7 @@ test('every script in public/ is served as plain JavaScript', async () => {
 
 test('every import of the page resolves', async () => {
   // Bundled in memory only: this fails on a missing file or a misspelt name
-  await esbuild.build({
+  await assert.doesNotReject(esbuild.build({
     entryPoints: [path.join(PUBLIC, 'app.js')],
     bundle: true,
     write: false,
@@ -184,7 +184,7 @@ test('every import of the page resolves', async () => {
     loader: { '.js': 'jsx' },
     jsx: 'automatic',
     logLevel: 'silent'
-  });
+  }));
 });
 
 test('index.html loads app.js as a module, without Babel', () => {
