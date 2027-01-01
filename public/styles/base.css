@@ -1,0 +1,39 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:root {
+  --bg-primary: #0a0e14;
+  --bg-secondary: #0d1117;
+  --bg-tertiary: #111820;
+  --border: #1a2332;
+  --border-active: #2a3a4e;
+  --text-primary: #c5d0dc;
+  --text-secondary: #7a8a9e;
+  --text-dim: #4a5568;
+  --green: #00ff88;
+  --green-dim: #00cc6a;
+  --amber: #ff6b35;
+  --blue: #4da6ff;
+  --blue-dim: #2d6abf;
+  --red: #ff4444;
+  --font: 'IBM Plex Mono', monospace;
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow: hidden;
+  height: 100vh;
+}
+
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}

@@ -1,0 +1,51 @@
+/* Snackbar: floats above the bottom bar until dismissed */
+.snackbar {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: max-content;
+  max-width: min(760px, calc(100vw - 32px));
+  padding: 8px 14px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--amber);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.snackbar-tag {
+  color: var(--amber);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  flex-shrink: 0;
+}
+
+.snackbar-body {
+  min-width: 0;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.snackbar-path {
+  display: block;
+  margin-top: 4px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+
+.snackbar-dismiss {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.snackbar-dismiss:hover {
+  color: var(--text-primary);
+}

@@ -1,0 +1,161 @@
+/* Rollup Section */
+.rollup-toggle {
+  margin-top: auto; /* stay at the bottom when nothing above fills the height */
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+  background: var(--bg-tertiary);
+  border-top: 2px solid var(--border-active);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  user-select: none;
+}
+
+.rollup-toggle:hover {
+  color: var(--text-secondary);
+}
+
+.rollup-toggle-arrow {
+  font-size: 10px;
+  transition: transform 0.3s ease;
+}
+
+.rollup-toggle-arrow.collapsed {
+  transform: rotate(-90deg);
+}
+
+.rollup-digest {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rollup {
+  background: var(--bg-secondary);
+  padding: 9px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 60px;
+}
+
+@media (max-width: 1279px) {
+  .rollup {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.rollup-section {
+  min-width: 0;
+}
+
+.rollup-list {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.rollup-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rollup-list::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+
+.rollup-list::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.rollup-list::-webkit-scrollbar-thumb:hover {
+  background: var(--border-active);
+}
+
+/* Section headers anchor each column: uppercase, tracked, ruled off */
+.rollup-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  padding-bottom: 3px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Labels recede, values lead */
+.rollup-label {
+  color: var(--text-dim);
+}
+
+.rollup-label::after {
+  content: ':';
+}
+
+.rollup-value {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rollup-value.cost { color: var(--amber); }
+.rollup-value.time { color: var(--blue); }
+.rollup-value.green { color: var(--green); }
+
+.model-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.subagent-summary {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
+.subagent-model-row {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+/* Fixed track keeps every model name on the same left edge */
+.model-bar-track {
+  width: 56px;
+  height: 8px;
+  margin-top: 6px;
+  flex-shrink: 0;
+  background: var(--border);
+  border-radius: 1px;
+}
+
+.model-bar-fill {
+  height: 100%;
+  background: var(--green-dim);
+  border-radius: 1px;
+  min-width: 2px;
+}
+
+.model-bar-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.model-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
