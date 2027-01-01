@@ -66,6 +66,12 @@ function entryEffectiveAt(entries, timestampMs) {
   return entries[0];
 }
 
+// A name that ends part way through a number is of another version:
+// claude-fable-5-2 is not the name of claude-fable-5-20260601.
+function isNameOf(name, model) {
+  return model.startsWith(name) && !/^\d/.test(model.slice(name.length));
+}
+
 // The name that the price source has, or had, for a model: dated ids can be
 // listed without their date. Looking in every snapshot keeps a model that is not
 // listed in one of them from taking the rates of an older version that is.
@@ -74,7 +80,7 @@ function listedName(entries, model) {
   let name = null;
   for (const { prices } of entries) {
     for (const key of Object.keys(prices)) {
-      if (model.startsWith(key) && (!name || key.length > name.length)) name = key;
+      if (isNameOf(key, model) && (!name || key.length > name.length)) name = key;
     }
   }
   return name;

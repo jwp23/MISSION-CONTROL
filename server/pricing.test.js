@@ -72,6 +72,32 @@ describe('resolvePricing', () => {
     assert.equal(resolvePricing(history, 'claude-fable-5-2', Date.parse('2026-08-01')).input, 8);
     assert.equal(resolvePricing(history, 'claude-fable-5-2-20260901', Date.parse('2026-08-01')).input, 8);
   });
+  describe('a listed name that ends part way through a number of the model id', () => {
+    const rate = (input) => ({ input, output: input, cacheRead: input, cacheWrite: input });
+    const history = { entries: [
+      { effectiveFrom: '2026-01-01', prices: { 'claude-fable-5': rate(10), 'claude-opus-4-1': rate(15), 'claude-haiku-4-5': rate(1) } },
+      { effectiveFrom: '2026-02-01', prices: { 'claude-fable-5': rate(10), 'claude-fable-5-2': rate(8), 'claude-haiku-4-5': rate(1) } },
+    ] };
+    const timestamps = [Date.parse('2026-01-15'), Date.parse('2026-02-15'), null];
+
+    it('does not price a dated id of an older version', () => {
+      for (const timestamp of timestamps) {
+        assert.deepEqual(resolvePricing(history, 'claude-fable-5-20260601', timestamp), rate(10));
+      }
+    });
+
+    it('does not price a version with more digits', () => {
+      for (const timestamp of timestamps) assert.equal(resolvePricing(history, 'claude-opus-4-10', timestamp), null);
+    });
+
+    it('leaves dated ids at the rates of their own version', () => {
+      for (const timestamp of timestamps) {
+        assert.deepEqual(resolvePricing(history, 'claude-haiku-4-5-20251001', timestamp), rate(1));
+        assert.deepEqual(resolvePricing(history, 'claude-opus-4-1-20250805', timestamp), rate(15));
+        assert.deepEqual(resolvePricing(history, 'claude-fable-5-2-20261101', timestamp), rate(8));
+      }
+    });
+  });
   describe('a model that the price source stops listing', () => {
     const rate = (input) => ({ input, output: input, cacheRead: input, cacheWrite: input });
     const history = (...prices) => ({ entries: prices.map((p, i) => ({ effectiveFrom: `2026-0${i + 1}-01`, prices: p })) });
