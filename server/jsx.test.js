@@ -20,7 +20,7 @@ const servers = [];
 async function serve(folder) {
   const app = express();
   app.use(serveJsx(folder));
-  app.use(express.static(folder));
+  app.use(express.static(folder, { dotfiles: 'ignore' }));
   const server = app.listen(0, '127.0.0.1');
   servers.push(server);
   await once(server, 'listening');
@@ -36,6 +36,13 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'broken.js'), 'export const view = <div></dv>;\n');
   fs.writeFileSync(path.join(dir, 'pure.mjs'), 'export const one = 1;\n');
   fs.writeFileSync(path.join(root, 'outside.js'), 'export const secret = <p />;\n');
+  fs.mkdirSync(path.join(root, 'public-evil'));
+  fs.writeFileSync(path.join(root, 'public-evil', 'x.js'), 'export const secret = <p />;\n');
+  fs.mkdirSync(path.join(dir, 'folder.js'));
+  fs.writeFileSync(path.join(dir, '.hidden.js'), 'export const secret = <p />;\n');
+  fs.mkdirSync(path.join(dir, '.private'));
+  fs.writeFileSync(path.join(dir, '.private', 'x.js'), 'export const secret = <p />;\n');
+  fs.writeFileSync(path.join(dir, 'locked.js'), 'export const locked = 1;\n', { mode: 0o000 });
   origin = await serve(dir);
 });
 
@@ -87,12 +94,63 @@ test('a missing file answers 404', async () => {
 });
 
 test('a file outside the folder is not served', async () => {
-  for (const url of ['/..%2Foutside.js', '/%2e%2e%2foutside.js']) {
+  for (const url of ['/..%2Foutside.js', '/%2e%2e%2foutside.js', '/..%2fpublic-evil/x.js']) {
     const response = await fetch(`${origin}${url}`);
 
     assert.equal(response.status, 404, url);
     assert.doesNotMatch(await response.text(), /secret/, url);
   }
+});
+
+test('an address that can lead to no file answers 404 and logs nothing', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+
+  for (const url of ['/view.js/x.js', '/a%00.js', `/${'a'.repeat(300)}.js`, '/folder.js']) {
+    const response = await fetch(`${origin}${url}`);
+
+    assert.equal(response.status, 404, url);
+    assert.ok(!(await response.text()).includes(root), url);
+  }
+  assert.equal(logged.mock.callCount(), 0);
+});
+
+test('a file that cannot be read answers 500 without saying where it is', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const response = await fetch(`${origin}/locked.js`);
+
+  assert.equal(response.status, 500);
+  assert.equal(await response.text(), 'The script could not be served. The server log says why.');
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(logged.mock.calls[0].arguments[0], /EACCES.*locked\.js/);
+});
+
+test('a file or folder whose name starts with a dot is not served', async () => {
+  for (const url of ['/.hidden.js', '/.private/x.js', '/%2ehidden.js']) {
+    const response = await fetch(`${origin}${url}`);
+
+    assert.equal(response.status, 404, url);
+    assert.doesNotMatch(await response.text(), /secret/, url);
+  }
+});
+
+test('HEAD answers with the headers of the transpiled script and no body', async () => {
+  const get = await fetch(`${origin}/view.js`);
+  const head = await fetch(`${origin}/view.js`, { method: 'HEAD' });
+
+  assert.equal(head.status, 200);
+  for (const header of ['content-type', 'content-length', 'etag', 'cache-control']) {
+    assert.equal(head.headers.get(header), get.headers.get(header), header);
+  }
+  assert.equal(await head.text(), '');
+});
+
+test('the source map leads back to the JSX', async () => {
+  const code = await (await fetch(`${origin}/view.js`)).text();
+  const [, base64] = /\/\/# sourceMappingURL=data:application\/json;base64,(\S+)/.exec(code);
+  const map = JSON.parse(Buffer.from(base64, 'base64').toString('utf8'));
+
+  assert.deepEqual(map.sources, ['view.js']);
+  assert.deepEqual(map.sourcesContent, ['export const view = <div>hello</div>;\n']);
 });
 
 test('a malformed address answers 404', async () => {
@@ -136,9 +194,11 @@ test('index.html loads app.js as a module, without Babel', () => {
   assert.doesNotMatch(html, /babel/i);
 });
 
-test('the dashboard server transpiles its scripts', async (t) => {
+test('the dashboard server transpiles its scripts and serves nothing from a dot folder', async (t) => {
   const scratch = await scratchServer();
   fs.cpSync(PUBLIC, path.join(scratch.root, 'public'), { recursive: true });
+  fs.mkdirSync(path.join(scratch.root, 'public', '.private'));
+  fs.writeFileSync(path.join(scratch.root, 'public', '.private', 'x.js'), 'export const secret = 1;\n');
   const server = await startServer(scratch.root);
   t.after(async () => {
     await stopServer(server);
@@ -149,4 +209,5 @@ test('the dashboard server transpiles its scripts', async (t) => {
 
   assert.equal(response.status, 200);
   await parseAsPlainJs(await response.text());
+  assert.equal((await fetch(`http://127.0.0.1:${scratch.port}/.private/x.js`)).status, 404);
 });

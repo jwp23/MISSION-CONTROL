@@ -22,7 +22,7 @@ app.use((req, res, next) => {
 app.use(express.json());
 const publicDir = path.join(__dirname, '..', 'public');
 app.use(serveJsx(publicDir));
-app.use(express.static(publicDir));
+app.use(express.static(publicDir, { dotfiles: 'ignore' }));
 
 // Load config and session state on startup
 config.load();
