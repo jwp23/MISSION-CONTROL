@@ -66,20 +66,39 @@ function entryEffectiveAt(entries, timestampMs) {
   return entries[0];
 }
 
-function longestPrefixPricing(prices, model) {
-  let best = null;
-  for (const key of Object.keys(prices)) {
-    if (model.startsWith(key) && (!best || key.length > best.length)) best = key;
-  }
-  return best ? prices[best] : null;
+// A name that ends part way through a number is of another version:
+// claude-fable-5-2 is not the name of claude-fable-5-20260601.
+function isNameOf(name, model) {
+  return model.startsWith(name) && !/^\d/.test(model.slice(name.length));
 }
 
-function ratesInForce(entries, entry, model) {
-  if (entry.prices[model]) return entry.prices[model];
-  // A model can be in use before the price source lists it.
-  const firstListed = entries.slice(entries.indexOf(entry) + 1).find((e) => e.prices[model]);
-  if (firstListed) return firstListed.prices[model];
-  return longestPrefixPricing(entry.prices, model);
+// The name that the price source has, or had, for a model: dated ids can be
+// listed without their date. Looking in every snapshot keeps a model that is not
+// listed in one of them from taking the rates of an older version that is.
+function listedName(entries, model) {
+  if (entries.some((e) => e.prices[model])) return model;
+  let name = null;
+  for (const { prices } of entries) {
+    for (const key of Object.keys(prices)) {
+      if (isNameOf(key, model) && (!name || key.length > name.length)) name = key;
+    }
+  }
+  return name;
+}
+
+// A dated id and its undated name are one model, so a snapshot that lists only
+// the undated name prices both.
+function listedRates(prices, name) {
+  return prices[name] ?? prices[name.replace(/-\d{8}$/, '')];
+}
+
+// A model that is no longer listed keeps its last rates. One can also be in use
+// before it is listed, and then takes its first.
+function ratesInForce(entries, entry, name) {
+  const next = entries.indexOf(entry) + 1;
+  const isListed = (e) => listedRates(e.prices, name);
+  const listing = entries.slice(0, next).findLast(isListed) ?? entries.slice(next).find(isListed);
+  return listedRates(listing.prices, name);
 }
 
 function hasSameBaseRates(a, b) {
@@ -88,10 +107,10 @@ function hasSameBaseRates(a, b) {
 
 // A snapshot can lack a tier that was already being charged. A later snapshot's
 // tier applies to it only while the base rates are the same.
-function withLaterTier(entries, entry, model, rates) {
+function withLaterTier(entries, entry, name, rates) {
   if (rates.above100k) return rates;
   for (const later of entries.slice(entries.indexOf(entry) + 1)) {
-    const next = longestPrefixPricing(later.prices, model);
+    const next = listedRates(later.prices, name);
     if (next?.above100k && hasSameBaseRates(rates, next)) return { ...rates, above100k: next.above100k };
   }
   return rates;
@@ -100,9 +119,10 @@ function withLaterTier(entries, entry, model, rates) {
 function resolvePricing(history, model, timestampMs) {
   const entries = history.entries;
   if (!entries.length) return null;
+  const name = listedName(entries, model);
+  if (!name) return null;
   const entry = entryEffectiveAt(entries, timestampMs);
-  const rates = ratesInForce(entries, entry, model);
-  return rates && withLaterTier(entries, entry, model, rates);
+  return withLaterTier(entries, entry, name, ratesInForce(entries, entry, name));
 }
 
 function ensureHistory() {

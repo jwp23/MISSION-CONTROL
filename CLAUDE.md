@@ -78,7 +78,7 @@ Frontend is `public/`; stylesheets are `public/styles/`.
 | Mirror warning (copied history) | `mirror-warning.js` | `mirror-warning.css` |
 | No-access notice | `access-snackbar.js`; wording in `access-notice.mjs` | `snackbar.css` |
 | Number, cost, date and duration text | `format.mjs` | |
-| Failed or superseded loads for the current selection | `selection-figures.mjs`; error answers in `json-body.mjs` | |
+| Failed or superseded loads for the current selection; estimated manual time | `selection-figures.mjs`; error answers in `json-body.mjs` | |
 | Loading and empty text, scrollbars | | `loading-and-empty-states.css`, `scrollbar.css` |
 | Shared behaviour: keyboard-clickable elements, remembered fold state | `clickable-props.mjs`, `use-stored-collapse.js` | |
 

@@ -1,9 +1,9 @@
 const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
-let selectionLoads, failedFigures, figureText;
+let selectionLoads, failedFigures, figureText, manualTimeText;
 before(async () => {
-  ({ selectionLoads, failedFigures, figureText } = await import('../public/selection-figures.mjs'));
+  ({ selectionLoads, failedFigures, figureText, manualTimeText } = await import('../public/selection-figures.mjs'));
 });
 
 // What a selection's loads put on screen, and a request for it that is answered by hand
@@ -74,4 +74,22 @@ test('a known figure is formatted, and so is one that is not there yet', () => {
 
 test('a figure that could not be loaded is a dash, not a zero', () => {
   assert.equal(figureText(failedFigures({ totalCost: 5 }), 'totalCost', dollars), '—');
+});
+
+const plain = (ms) => `${ms}ms`;
+
+test('time by hand is the time Claude took plus the time saved, whatever the multiplier', () => {
+  for (const multiplier of [8, 3, 2.5, 1, 0.5]) {
+    const figures = { totalDurationMs: 1000, timeSavedMs: 1000 * (multiplier - 1) };
+    assert.equal(manualTimeText(figures, plain), `${1000 * multiplier}ms`);
+  }
+});
+
+test('time by hand is a dash when the time saved is unknown or the figures failed', () => {
+  assert.equal(manualTimeText({ totalDurationMs: 1000, timeSavedMs: null }, plain), '—');
+  assert.equal(manualTimeText(failedFigures(null), plain), '—');
+});
+
+test('time by hand is zero before the figures arrive', () => {
+  assert.equal(manualTimeText({}, plain), '0ms');
 });

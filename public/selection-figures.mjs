@@ -26,3 +26,10 @@ export function failedFigures(previous) {
 export function figureText(figures, name, format) {
   return figures.error ? '—' : format(figures[name]);
 }
+
+// How long the work would have taken by hand. The server applies the configured
+// multiplier to get the time saved, which is null when none is configured.
+export function manualTimeText(figures, format) {
+  if (figures.error || figures.timeSavedMs === null) return '—';
+  return format((figures.totalDurationMs ?? 0) + (figures.timeSavedMs ?? 0));
+}
