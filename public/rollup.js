@@ -95,9 +95,9 @@ export function Rollup({ aggregate, bead, machines }) {
         </div>
         <div className="rollup-section">
           <div className="rollup-title">Time</div>
-          <div><span className="rollup-label">Claude Time</span> <span className="rollup-value time">{figureText(aggregate, 'totalDurationMs', formatDuration)}</span></div>
-          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost">{manualTimeText(aggregate, formatDuration)}</span></div>
-          <div><span className="rollup-label">Time Saved</span> <span className="rollup-value green">{figureText(aggregate, 'timeSavedMs', formatDuration)}</span></div>
+          <div><span className="rollup-label">Claude Time</span> <span className="rollup-value time rollup-duration">{figureText(aggregate, 'totalDurationMs', formatDuration)}</span></div>
+          <div><span className="rollup-label">Est. Manual</span> <span className="rollup-value cost rollup-duration">{manualTimeText(aggregate, formatDuration)}</span></div>
+          <div><span className="rollup-label">Time Saved</span> <span className="rollup-value green rollup-duration">{figureText(aggregate, 'timeSavedMs', formatDuration)}</span></div>
         </div>
         {machines.length > 0 && (
           <div className="rollup-section">

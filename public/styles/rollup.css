@@ -110,6 +110,12 @@
   font-weight: 600;
 }
 
+/* A duration too wide for its column moves to the next line whole */
+.rollup-duration {
+  display: inline-block;
+  white-space: nowrap;
+}
+
 .rollup-value.cost { color: var(--amber); }
 .rollup-value.time { color: var(--blue); }
 .rollup-value.green { color: var(--green); }
