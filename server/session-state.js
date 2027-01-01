@@ -45,7 +45,8 @@ function setAside(why) {
 /**
  * Read the state file; later saves go to the same path. A corrupt file is moved
  * aside so a save cannot overwrite it, as is one with malformed entries, whose
- * others are saved again. Throws when the file cannot be read.
+ * others are saved again. Throws, keeping the state in memory, when the file
+ * cannot be read or those others cannot be saved.
  */
 function load(statePath = STATE_PATH) {
   loadedPath = statePath;
@@ -58,13 +59,15 @@ function load(statePath = STATE_PATH) {
     return state;
   }
   const parsed = parseState(text);
-  state = parsed?.state ?? { sessions: sessionMap() };
   if (!parsed) {
     setAside('is corrupt,');
   } else if (parsed.malformed > 0) {
+    // Written before the file is set aside, so a failed write leaves the file where it is
+    const tmpPath = writeTmp(parsed.state);
     setAside(`has ${parsed.malformed} malformed ${parsed.malformed === 1 ? 'entry' : 'entries'}, left out;`);
-    save();
+    fs.renameSync(tmpPath, loadedPath);
   }
+  state = parsed?.state ?? { sessions: sessionMap() };
   return state;
 }
 
@@ -73,29 +76,39 @@ function get() {
   return state;
 }
 
-function save() {
-  // Renamed into place, so an interrupted write leaves the previous state whole
+/** Write `next` beside the state file, to be renamed into place, and give its path. */
+function writeTmp(next) {
   const tmpPath = `${loadedPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(get(), null, 2));
-  fs.renameSync(tmpPath, loadedPath);
-  return state;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2));
+  return tmpPath;
+}
+
+/**
+ * Save the state with one session's entry replaced, or removed when `entry` is
+ * null. The state in memory changes only once the file has, so a save that
+ * throws changes neither.
+ */
+function saveEntry(sessionId, entry) {
+  const sessions = sessionMap(get().sessions);
+  if (entry) {
+    sessions[sessionId] = entry;
+  } else {
+    delete sessions[sessionId];
+  }
+  const next = { ...get(), sessions };
+  // Renamed into place, so an interrupted write leaves the previous state whole
+  fs.renameSync(writeTmp(next), loadedPath);
+  state = next;
+  return entry;
 }
 
 /** Set or clear a session's status, keeping its edited summary. Returns null when nothing remains. */
 function setStatus(sessionId, status, note) {
-  const s = get();
   const summary = getSummary(sessionId);
   const updatedAt = new Date().toISOString();
   const kept = summary === null ? {} : { summary };
-  if (status) {
-    s.sessions[sessionId] = { ...kept, status, note: note || '', updatedAt };
-  } else if (summary !== null) {
-    s.sessions[sessionId] = { ...kept, updatedAt };
-  } else {
-    delete s.sessions[sessionId];
-  }
-  save();
-  return s.sessions[sessionId] || null;
+  if (status) return saveEntry(sessionId, { ...kept, status, note: note || '', updatedAt });
+  return saveEntry(sessionId, summary === null ? null : { ...kept, updatedAt });
 }
 
 function getStatus(sessionId) {
@@ -107,14 +120,7 @@ function getWipSessions() {
 }
 
 function setSummary(sessionId, summary) {
-  const s = get();
-  if (!s.sessions[sessionId]) {
-    s.sessions[sessionId] = {};
-  }
-  s.sessions[sessionId].summary = summary;
-  s.sessions[sessionId].updatedAt = new Date().toISOString();
-  save();
-  return s.sessions[sessionId];
+  return saveEntry(sessionId, { ...getStatus(sessionId), summary, updatedAt: new Date().toISOString() });
 }
 
 function getSummary(sessionId) {
@@ -122,4 +128,4 @@ function getSummary(sessionId) {
   return entry?.summary != null ? entry.summary : null;
 }
 
-module.exports = { load, get, save, setStatus, getStatus, getWipSessions, setSummary, getSummary };
+module.exports = { load, get, setStatus, getStatus, getWipSessions, setSummary, getSummary };

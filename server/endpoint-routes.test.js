@@ -102,12 +102,39 @@ describe('the configuration routes', () => {
 
   it('PUT /api/config replaces the keys it is sent, answers with the whole and saves it', async () => {
     await start();
-    const merged = { port, claudeDir: inRoot('.claude'), timeSaved: { preset: 'senior' }, terminal: 'kitty' };
+    const merged = { port, claudeDir: inRoot('.claude'), timeSaved: { preset: 'senior', multiplier: 1.3 }, terminal: 'kitty' };
 
-    assert.deepEqual(await request('PUT', '/api/config', { timeSaved: { preset: 'senior' }, terminal: 'kitty' }),
+    assert.deepEqual(await request('PUT', '/api/config', { timeSaved: merged.timeSaved, terminal: 'kitty' }),
       [200, merged]);
     assert.deepEqual(await request('GET', '/api/config'), [200, merged]);
     assert.deepEqual(readJson('config.json'), merged);
+    assert.equal(await loggedErrors(), '');
+  });
+
+  it('PUT /api/config keeps the timeSaved it is not sent', async () => {
+    await start();
+
+    const [status, { timeSaved, terminal }] = await request('PUT', '/api/config', { terminal: 'kitty' });
+    assert.deepEqual([status, timeSaved, terminal], [200, { multiplier: 8 }, 'kitty']);
+  });
+
+  it('PUT /api/config answers 400 and changes nothing for a timeSaved without a usable multiplier', async () => {
+    await start();
+    const before = readJson('config.json');
+    const refusal = { error: 'timeSaved.multiplier must be a number above 0' };
+
+    for (const timeSaved of ['null', '8', '[]', '{}', '{"preset":"senior"}', '{"multiplier":null}', '{"multiplier":"8"}',
+      '{"multiplier":0}', '{"multiplier":-1}', '{"multiplier":1e999}']) {
+      // Sent as text, since JSON.stringify cannot write a number too large for JavaScript
+      const response = await fetch(`http://127.0.0.1:${port}/api/config`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: `{"timeSaved":${timeSaved},"terminal":"kitty"}`
+      });
+      assert.deepEqual([response.status, await response.json()], [400, refusal], timeSaved);
+    }
+    assert.deepEqual(await request('GET', '/api/config'), [200, before]);
+    assert.deepEqual(readJson('config.json'), before);
+    const [status, { multiplier }] = await request('GET', '/api/stats');
+    assert.deepEqual([status, multiplier], [200, 8]);
     assert.equal(await loggedErrors(), '');
   });
 
@@ -159,12 +186,26 @@ describe('the session write routes', () => {
     const badStatus = { error: 'Status must be "wip", "complete", or null' };
     const badSummary = { error: 'summary must be a string' };
 
-    assert.deepEqual(await request('PUT', STATUS, { status: 'done' }), [400, badStatus]);
+    for (const body of [{ status: 'done' }, { status: '' }, { status: false }, { note: 'n' }, {}, undefined]) {
+      assert.deepEqual(await request('PUT', STATUS, body), [400, badStatus], JSON.stringify(body));
+    }
     for (const body of [{}, { summary: 7 }, { summary: null }, undefined]) {
       assert.deepEqual(await request('PUT', SUMMARY, body), [400, badSummary], JSON.stringify(body));
     }
     assert.equal(fs.existsSync(inRoot('session-state.json')), false);
     assert.equal(await loggedErrors(), '');
+  });
+
+  it('keep the WIP mark when the status is missing', async () => {
+    await start();
+    await request('PUT', STATUS, { status: 'wip', note: 'n' });
+    const before = saved();
+
+    for (const body of [undefined, {}]) {
+      assert.equal((await request('PUT', STATUS, body))[0], 400, JSON.stringify(body));
+    }
+    assert.deepEqual(saved(), before);
+    assert.equal(before.abc.status, 'wip');
   });
 
   it('answer 400 to a body that is not JSON', async () => {
@@ -186,15 +227,27 @@ describe('the session write routes', () => {
     assert.equal(logged(), 2);
   });
 
-  it('answer 500 when the state cannot be written', async () => {
+  it('answer 500 and change nothing when the state cannot be written', async () => {
     await start();
+    await request('PUT', '/api/sessions/kept/status', { status: 'wip' });
+    const [, marks] = await request('GET', '/api/wip');
+    const before = saved();
     fs.mkdirSync(inRoot('session-state.json.tmp')); // where a save writes first
 
-    for (const [urlPath, body] of [[STATUS, { status: 'wip' }], [SUMMARY, { summary: 'Edited' }]]) {
+    for (const [urlPath, body] of [[STATUS, { status: 'wip' }], [SUMMARY, { summary: 'Edited' }],
+      ['/api/sessions/kept/status', { status: null }], ['/api/sessions/kept/summary', { summary: 'Edited' }]]) {
       const [status, answer] = await request('PUT', urlPath, body);
       assert.equal(status, 500, urlPath);
       assert.match(answer.error, /^EISDIR/, urlPath);
     }
+    assert.deepEqual(await request('GET', '/api/wip'), [200, marks]);
+
+    // A later save writes the whole state, so it would save a change that had failed
+    fs.rmdirSync(inRoot('session-state.json.tmp'));
+    await request('PUT', '/api/sessions/later/status', { status: 'wip' });
+    const { later, ...others } = saved();
+    assert.equal(later.status, 'wip');
+    assert.deepEqual(others, before);
   });
 });
 

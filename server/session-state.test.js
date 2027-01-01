@@ -159,4 +159,52 @@ describe('session state', () => {
 
     assert.equal(sessionState.getSummary('s1'), 'Edited');
   });
+
+  /** Runs `change`, which must fail because nothing can be written. */
+  function failToSave(change) {
+    const write = mock.method(fs, 'writeFileSync', () => { throw new Error('ENOSPC'); });
+    try {
+      assert.throws(change, /ENOSPC/);
+    } finally {
+      write.mock.restore();
+    }
+  }
+
+  for (const [name, change] of [
+    ['marks a session', () => sessionState.setStatus('new', 'wip')],
+    ['changes a mark', () => sessionState.setStatus('marked', 'complete')],
+    ['removes a mark', () => sessionState.setStatus('marked', null)],
+    ['removes a mark beside a summary', () => sessionState.setStatus('both', null)],
+    ['adds the first summary of a session', () => sessionState.setSummary('new', 'More')],
+    ['adds a summary to a mark', () => sessionState.setSummary('marked', 'More')],
+    ['changes a summary', () => sessionState.setSummary('both', 'More')]
+  ]) {
+    it(`keeps the state as it was when a save that ${name} fails`, () => {
+      sessionState.setStatus('marked', 'wip', 'n');
+      sessionState.setStatus('both', 'wip', 'n');
+      sessionState.setSummary('both', 'Edited');
+      const before = structuredClone({ ...sessionState.get().sessions });
+
+      failToSave(change);
+
+      assert.deepEqual({ ...sessionState.get().sessions }, before);
+    });
+  }
+
+  it('keeps the state and the file as they were when a load cannot save without the malformed entries', () => {
+    sessionState.setStatus('s1', 'wip');
+    const content = JSON.stringify({ sessions: { bad: null, s2: { status: 'wip' } } });
+    fs.writeFileSync(statePath, content);
+    const log = mock.method(console, 'warn', () => {});
+    try {
+      failToSave(() => sessionState.load(statePath));
+
+      assert.deepEqual(Object.keys(sessionState.get().sessions), ['s1']);
+      assert.equal(fs.readFileSync(statePath, 'utf8'), content);
+      assert.deepEqual(backups(), []);
+      assert.equal(log.mock.callCount(), 0);
+    } finally {
+      log.mock.restore();
+    }
+  });
 });
