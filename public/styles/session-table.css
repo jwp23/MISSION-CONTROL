@@ -174,7 +174,7 @@
 
 .session-table .col-duration,
 .session-table th.col-duration {
-  width: 105px; /* fits any duration under a month on one line */
+  width: 80px; /* fits any duration under a day on one line */
   text-align: right;
   color: var(--blue);
 }
