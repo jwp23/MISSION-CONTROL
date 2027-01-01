@@ -1,10 +1,23 @@
-/* Status Dot */
-.col-status {
-  width: 28px;
-  text-align: center;
-  padding: 2px 4px;
+/* Project link; names have no length limit, so the link truncates them */
+.project-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--green-dim);
+  cursor: pointer;
 }
 
+/* A path ends in the project's own name, so the ellipsis goes at the start; <bdi> keeps the text left-to-right */
+.project-link.is-path { direction: rtl; }
+
+.project-link:hover {
+  color: var(--green);
+  text-decoration: underline;
+}
+
+/* Status Dot */
 .status-dot {
   display: inline-block;
   width: 16px;
@@ -34,12 +47,6 @@
   width: 16px;
   height: 16px;
   line-height: 16px;
-}
-
-/* WIP count in sidebar */
-.wip-count {
-  color: var(--amber);
-  font-size: 11px;
 }
 
 /* Session ID copy button */

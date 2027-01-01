@@ -66,6 +66,12 @@
   font-size: 12px;
 }
 
+/* WIP count in sidebar */
+.wip-count {
+  color: var(--amber);
+  font-size: 11px;
+}
+
 /* Sidebar Divider */
 .sidebar-divider {
   height: 1px;

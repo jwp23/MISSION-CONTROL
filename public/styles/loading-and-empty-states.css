@@ -17,17 +17,6 @@
   50% { opacity: 1; }
 }
 
-/* Holds its place so the mark, the dash and the number take the same room */
-.bead-number {
-  display: inline-block;
-  min-width: 6ch;
-}
-
-/* The collapsed line is running text: no held space between its parts */
-.rollup-digest .bead-number {
-  min-width: 0;
-}
-
 /* Empty State */
 .empty-state {
   display: flex;

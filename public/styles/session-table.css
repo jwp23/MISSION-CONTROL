@@ -87,9 +87,17 @@
 .session-table th.col-status { width: 24px; }
 
 .session-table td.col-status {
+  text-align: center;
   overflow: visible;
   text-overflow: clip;
   white-space: nowrap;
+}
+
+/* Project column */
+.session-table .col-project,
+.session-table th.col-project {
+  width: 130px;
+  font-size: 12px;
 }
 
 .session-table .col-date,
@@ -214,6 +222,14 @@
   overflow: visible;
   text-overflow: clip;
   white-space: nowrap;
+}
+
+/* Machine column */
+.session-table .col-machine,
+.session-table th.col-machine {
+  width: 90px;
+  color: var(--text-dim);
+  font-size: 12px;
 }
 
 @media (max-width: 1439px) {
